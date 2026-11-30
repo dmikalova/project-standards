@@ -17,6 +17,7 @@ func init() {
 		{Name: "conform", Test: "./internal/conform/", Count: "./internal/conform/"},
 		{Name: "config", Test: "./internal/config/", Count: "./internal/config/"},
 		{Name: "generate", Test: "./internal/generate/", Count: "./internal/generate/"},
+		{Name: "compress", Test: "./web/compress/", Count: "./web/compress/"},
 		{Name: "ratelimit", Test: "./web/ratelimit/", Count: "./web/ratelimit/"},
 	}
 }

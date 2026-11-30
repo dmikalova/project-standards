@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/andybalholm/brotli v1.2.4
 	github.com/magefile/mage v1.17.2
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
 	github.com/quasilyte/go-ruleguard/rules v0.0.0-20250925135901-53ee6ef0c75c
