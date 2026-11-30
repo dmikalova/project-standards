@@ -1,6 +1,9 @@
 package ratelimit
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -152,5 +155,84 @@ func TestWrapDisabled(t *testing.T) {
 
 	if _, ok := Wrap(next, Default).(*limiter); !ok {
 		t.Error("the limit is off by default")
+	}
+}
+
+// TestRefusalSummary checks that refusals are logged as one summary a minute,
+// with the IPs that have the most refusals first.
+func TestRefusalSummary(t *testing.T) {
+	l, c := newTest(Config{PerSecond: 1, Burst: 1, PerHour: 1000})
+
+	var buf bytes.Buffer
+
+	l.log = slog.New(slog.NewJSONHandler(&buf, nil))
+
+	type summary struct {
+		Msg     string     `json:"msg"`
+		Refused int        `json:"refused"`
+		IPs     int        `json:"ips"`
+		Top     []refusals `json:"top"`
+	}
+
+	read := func() []summary {
+		var out []summary
+
+		for line := range bytes.Lines(buf.Bytes()) {
+			var s summary
+			if err := json.Unmarshal(line, &s); err != nil {
+				t.Fatal(err)
+			}
+
+			out = append(out, s)
+		}
+
+		buf.Reset()
+
+		return out
+	}
+
+	// The first refusal is logged at once.
+	send(l, "/", "1.1.1.1")
+	send(l, "/", "1.1.1.1")
+
+	if got := read(); len(got) != 1 || got[0].Msg != "rate limit" || got[0].Refused != 1 {
+		t.Fatalf("first refusal: %+v", got)
+	}
+
+	// The next refusals in the minute are only counted.
+	for range 3 {
+		send(l, "/", "1.1.1.1")
+	}
+
+	for i := range 7 {
+		send(l, "/", "2.2.2."+string(rune('0'+i)))
+		send(l, "/", "2.2.2."+string(rune('0'+i)))
+	}
+
+	if got := read(); len(got) != 0 {
+		t.Fatalf("logged inside the minute: %+v", got)
+	}
+
+	// An allowed request after the minute logs the summary.
+	c.t = c.t.Add(reportEvery)
+	send(l, "/", "3.3.3.3")
+
+	got := read()
+	if len(got) != 1 {
+		t.Fatalf("summaries after the minute: %+v", got)
+	}
+
+	s := got[0]
+	if s.Refused != 10 || s.IPs != 8 || len(s.Top) != reportTop ||
+		s.Top[0].IP != "1.1.1.1" || s.Top[0].Refused != 3 || s.Top[1].IP != "2.2.2.0" {
+		t.Errorf("summary: %+v", s)
+	}
+
+	// Nothing more is logged without new refusals.
+	c.t = c.t.Add(reportEvery)
+	send(l, "/", "3.3.3.3")
+
+	if got := read(); len(got) != 0 {
+		t.Errorf("logged with no refusals: %+v", got)
 	}
 }

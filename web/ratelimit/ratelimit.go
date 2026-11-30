@@ -12,16 +12,23 @@
 // The buckets live in the memory of one instance. With N instances a client
 // can get up to N times the limit. The limits are generous, so that is fine.
 //
+// Refusals are logged as one summary a minute, not one line a request: the
+// "rate limit" warning holds the number of refused requests and IPs, and the
+// IPs with the most refusals. The counts of a minute without a later request
+// are logged with the next request.
+//
 // The environment variable RATE_LIMIT_DISABLED=true turns the limit off
 // without a deploy of new code.
 package ratelimit
 
 import (
+	"cmp"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,10 +70,15 @@ const idle = time.Hour
 // sweepEvery is the time between two sweeps of the idle clients.
 const sweepEvery = time.Minute
 
+// reportEvery is the shortest time between two refusal summaries.
+const reportEvery = time.Minute
+
+// reportTop is the number of IPs that a summary names.
+const reportTop = 5
+
 type client struct {
 	short, hourly *rate.Limiter
 	seen          time.Time
-	limited       bool
 }
 
 type limiter struct {
@@ -76,6 +88,10 @@ type limiter struct {
 	mu      sync.Mutex
 	clients map[string]*client
 	swept   time.Time
+	log     *slog.Logger
+	// refused counts the refusals of each IP since the last summary.
+	refused  map[string]*refusals
+	reported time.Time
 }
 
 // Wrap returns next behind the limit of cfg. If RATE_LIMIT_DISABLED is true,
@@ -95,6 +111,8 @@ func newLimiter(next http.Handler, cfg Config, now func() time.Time) *limiter {
 		now:     now,
 		clients: map[string]*client{},
 		swept:   now(),
+		log:     slog.Default(),
+		refused: map[string]*refusals{},
 	}
 }
 
@@ -107,14 +125,12 @@ func (l *limiter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ip := ClientIP(r)
+	wait, report := l.take(ClientIP(r), r.UserAgent())
+	if report != nil {
+		l.log.Warn("rate limit", report...)
+	}
 
-	wait, first := l.take(ip)
 	if wait > 0 {
-		if first {
-			slog.Warn("rate limit", "ip", ip, "path", r.URL.Path, "user_agent", r.UserAgent())
-		}
-
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		http.Error(w, "Too many requests. Try again later.", http.StatusTooManyRequests)
 
@@ -124,14 +140,24 @@ func (l *limiter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.next.ServeHTTP(w, r)
 }
 
+// refusals are the refused requests of one IP since the last summary.
+type refusals struct {
+	IP        string `json:"ip"`
+	Refused   int    `json:"refused"`
+	UserAgent string `json:"user_agent"`
+}
+
 // take takes one token from both buckets of ip. If a bucket is empty, it
-// takes none and returns the time until both have a token. first is true for
-// the first refusal after an allowed request.
-func (l *limiter) take(ip string) (wait time.Duration, first bool) {
+// takes none, counts the refusal, and returns the time until both have a
+// token. report holds the log attributes of a refusal summary that is due,
+// or nil.
+func (l *limiter) take(ip, agent string) (wait time.Duration, report []any) {
 	now := l.now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	defer func() { report = l.report(now) }()
 
 	l.sweep(now)
 
@@ -154,18 +180,52 @@ func (l *limiter) take(ip string) (wait time.Duration, first bool) {
 
 	wait = max(short.DelayFrom(now), hourly.DelayFrom(now))
 	if wait == 0 {
-		c.limited = false
-
-		return 0, false
+		return 0, nil
 	}
 
 	short.CancelAt(now)
 	hourly.CancelAt(now)
 
-	first = !c.limited
-	c.limited = true
+	f, ok := l.refused[ip]
+	if !ok {
+		f = &refusals{IP: ip, UserAgent: agent}
+		l.refused[ip] = f
+	}
 
-	return wait, first
+	f.Refused++
+
+	return wait, nil
+}
+
+// report returns the log attributes of the refusals since the last summary,
+// and starts a new count. It returns nil if there are no refusals, or if the
+// last summary is less than reportEvery old. The first refusal after a quiet
+// minute is reported at once, so an alert on the log comes without delay.
+func (l *limiter) report(now time.Time) []any {
+	if len(l.refused) == 0 || now.Sub(l.reported) < reportEvery {
+		return nil
+	}
+
+	all := make([]*refusals, 0, len(l.refused))
+	total := 0
+
+	for _, f := range l.refused {
+		all = append(all, f)
+		total += f.Refused
+	}
+
+	slices.SortFunc(all, func(a, b *refusals) int {
+		return cmp.Or(cmp.Compare(b.Refused, a.Refused), cmp.Compare(a.IP, b.IP))
+	})
+
+	l.refused = map[string]*refusals{}
+	l.reported = now
+
+	return []any{
+		"refused", total,
+		"ips", len(all),
+		"top", all[:min(len(all), reportTop)],
+	}
 }
 
 // sweep forgets the clients that were idle long enough for full buckets.

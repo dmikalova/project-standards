@@ -39,6 +39,10 @@ this module. The first is `web/ratelimit`.**
 - The client IP is the last entry of `X-Forwarded-For`, which Cloud Run
   appends. A client cannot forge it.
 - The buckets are in the memory of each instance. No store is added.
+- Refusals are logged as one `rate limit` summary a minute per instance: the
+  number of refused requests and IPs, and the 5 IPs with the most refusals.
+  A line per refusal made dozens of lines a second from one scanner, and a
+  crawler at 30,000 requests an hour would add a paid log volume.
 - `RATE_LIMIT_DISABLED=true` turns the limit off without new code.
 - A package under `web/` imports only the standard library and
   `golang.org/x` modules, so a service does not get a large dependency graph.
