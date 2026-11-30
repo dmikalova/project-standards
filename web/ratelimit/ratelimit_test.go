@@ -1,0 +1,156 @@
+package ratelimit
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+// clock is a fake time that the tests move by hand.
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+func newTest(cfg Config) (*limiter, *clock) {
+	c := &clock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	ok := http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) },
+	)
+
+	return newLimiter(ok, cfg, c.now), c
+}
+
+func send(h http.Handler, path, xff string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	if xff != "" {
+		r.Header.Set("X-Forwarded-For", xff)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	return w
+}
+
+func TestBurstThenRefill(t *testing.T) {
+	l, c := newTest(Config{PerSecond: 2, Burst: 3, PerHour: 1000})
+
+	for i := range 3 {
+		if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusOK {
+			t.Fatalf("request %d: %d", i, w.Code)
+		}
+	}
+
+	w := send(l, "/", "1.1.1.1")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("over the burst: %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+	}
+
+	// Another client has its own buckets.
+	if w := send(l, "/", "2.2.2.2"); w.Code != http.StatusOK {
+		t.Errorf("other client: %d", w.Code)
+	}
+
+	c.t = c.t.Add(500 * time.Millisecond)
+
+	if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusOK {
+		t.Errorf("after the refill: %d", w.Code)
+	}
+}
+
+func TestHourlyLimit(t *testing.T) {
+	l, c := newTest(Config{PerSecond: 1000, Burst: 1000, PerHour: 10})
+
+	for range 10 {
+		send(l, "/", "1.1.1.1")
+	}
+
+	w := send(l, "/", "1.1.1.1")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "360" {
+		t.Fatalf("over the hour: %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+	}
+
+	// A refused request takes no token, so the wait does not grow.
+	for range 5 {
+		send(l, "/", "1.1.1.1")
+	}
+
+	c.t = c.t.Add(6 * time.Minute)
+
+	if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusOK {
+		t.Errorf("after 6 minutes: %d", w.Code)
+	}
+}
+
+func TestExempt(t *testing.T) {
+	l, _ := newTest(Config{PerSecond: 1, Burst: 1, PerHour: 1, Exempt: []string{"/static/"}})
+
+	send(l, "/", "1.1.1.1")
+
+	if w := send(l, "/static/app.css", "1.1.1.1"); w.Code != http.StatusOK {
+		t.Errorf("exempt path: %d", w.Code)
+	}
+
+	if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusTooManyRequests {
+		t.Errorf("limited path: %d", w.Code)
+	}
+}
+
+func TestSweepForgetsIdleClients(t *testing.T) {
+	l, c := newTest(Default)
+
+	send(l, "/", "1.1.1.1")
+	c.t = c.t.Add(30 * time.Minute)
+	send(l, "/", "2.2.2.2")
+
+	c.t = c.t.Add(31 * time.Minute)
+	send(l, "/", "3.3.3.3")
+
+	if _, ok := l.clients["1.1.1.1"]; ok {
+		t.Error("the idle client is still kept")
+	}
+
+	if _, ok := l.clients["2.2.2.2"]; !ok {
+		t.Error("the recent client was forgotten")
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	for _, c := range []struct{ xff, remote, want string }{
+		{"203.0.113.9", "10.0.0.1:1234", "203.0.113.9"},
+		{"6.6.6.6, 203.0.113.9", "10.0.0.1:1234", "203.0.113.9"},
+		{"", "10.0.0.1:1234", "10.0.0.1"},
+		{"", "pipe", "pipe"},
+		{" , ", "10.0.0.1:1234", "10.0.0.1"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = c.remote
+
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+
+		if got := ClientIP(r); got != c.want {
+			t.Errorf("ClientIP(%q, %q) = %q, want %q", c.xff, c.remote, got, c.want)
+		}
+	}
+}
+
+func TestWrapDisabled(t *testing.T) {
+	next := http.NotFoundHandler()
+
+	t.Setenv(DisableEnv, "true")
+
+	if h := Wrap(next, Default); h == nil {
+		t.Fatal("nil handler")
+	} else if _, ok := h.(*limiter); ok {
+		t.Error("the limit is on with RATE_LIMIT_DISABLED=true")
+	}
+
+	t.Setenv(DisableEnv, "")
+
+	if _, ok := Wrap(next, Default).(*limiter); !ok {
+		t.Error("the limit is off by default")
+	}
+}
