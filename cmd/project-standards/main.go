@@ -15,12 +15,14 @@
 // The commands are:
 //
 //	check     run every check, modifying nothing
-//	fix       apply the autofixes and regenerate the generated configs
+//	fix       apply the autofixes, regenerate the generated configs and
+//	          install the lefthook git hooks
 //	markdown  lint Markdown
 //	spell     check spelling
 //	secrets   scan history, staged and unstaged changes for secrets
 //	commits   lint commit messages not yet on the default branch
 //	drift     check the generated configs are up to date
+//	hooks     check the lefthook git hooks are installed and can run
 //	conform   write every standard file that drifted, and report what needs a human
 //	update-actions move the workflows' GitHub Actions to their latest releases
 //	changelog print release notes for the commits in from..to
@@ -145,6 +147,8 @@ type checker interface {
 	CommitMessage(path string) error
 	Drift() error
 	WriteGenerated() error
+	Hooks() error
+	InstallHooks() error
 }
 
 // A command is one check the check command runs.
@@ -160,6 +164,7 @@ var checkCommands = []command{
 	{"secrets", checker.Secrets},
 	{"commits", checker.Commits},
 	{"drift", checker.Drift},
+	{"hooks", checker.Hooks},
 }
 
 const usage = `Usage: project-standards <command>
@@ -173,12 +178,14 @@ must be the project root.
 
 Commands:
   check     run every check, modifying nothing
-  fix       apply the autofixes and regenerate the generated configs
+  fix       apply the autofixes, regenerate the generated configs and
+            install the lefthook git hooks
   markdown  lint Markdown with goldmark-lint
   spell     check spelling with misspell
   secrets   scan history, staged and unstaged changes with gitleaks
   commits   lint commit messages not yet on the default branch
   drift     check the generated configs are up to date
+  hooks     check the lefthook git hooks are installed and can run
   conform   write every standard file that drifted, and report what needs a
             human; -json prints the report as JSON
   update-actions move the GitHub Actions in .github to their latest releases;
@@ -282,11 +289,12 @@ func check(stdout io.Writer, c checker) error {
 }
 
 // fix regenerates the generated configs first, so the fixers run with them,
-// then applies goldmark-lint's and misspell's fixes. Issues a fixer cannot fix
+// installs the git hooks, then applies goldmark-lint's and misspell's fixes. Issues a fixer cannot fix
 // are left for check to report.
 func fix(c checker) error {
 	for _, step := range []func() error{
 		c.WriteGenerated,
+		c.InstallHooks,
 		c.MarkdownFix,
 		func() error { return c.Spell(true) },
 	} {

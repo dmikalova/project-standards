@@ -13,14 +13,18 @@ import (
 	"github.com/dmikalova/project-standards/internal/generate"
 )
 
-// Fix applies every autofix and regenerates the generated configs.
-// It writes the generated configs first, so the linters run with them, then
+// Fix applies every autofix and installs the git hooks.
+// It writes the generated configs first, so the linters run with them,
+// installs the lefthook git hooks, then
 // runs go mod tidy, go fix, golangci-lint --fix, goimports (to repair the
 // imports those rewrites need), the formatters, goldmark-lint --fix and
 // misspell -w. Issues a fixer cannot fix are left for ci:check to
 // report; Fix fails only when a tool itself fails.
 func Fix() error {
 	if err := shared.WriteGenerated(); err != nil {
+		return err
+	}
+	if err := shared.InstallHooks(); err != nil {
 		return err
 	}
 	if err := sh.RunV("go", "mod", "tidy"); err != nil {
@@ -100,7 +104,21 @@ func fixImports() error {
 // coverage then run after them, in order, so their reports read as two clean
 // blocks rather than interleaving.
 func Check(ctx context.Context) error {
-	mg.CtxDeps(ctx, Format, Tidy, Build, Vet, Lint, Markdown, Spell, Secrets, Commits, Drift, Vuln)
+	mg.CtxDeps(
+		ctx,
+		Format,
+		Tidy,
+		Build,
+		Vet,
+		Lint,
+		Markdown,
+		Spell,
+		Secrets,
+		Commits,
+		Drift,
+		Hooks,
+		Vuln,
+	)
 	if err := Test(); err != nil {
 		return err
 	}

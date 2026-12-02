@@ -23,6 +23,7 @@ type Tools struct {
 	Gitleaks     string
 	GoldmarkLint string
 	Misspell     string
+	Lefthook     string
 }
 
 // Checks runs the shared checks in the current directory, which must be the

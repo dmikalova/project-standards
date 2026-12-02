@@ -20,6 +20,7 @@ var testChecks = &Checks{
 		Gitleaks:     "gitleaks@v0",
 		GoldmarkLint: "goldmark-lint@v0",
 		Misspell:     "misspell@v0",
+		Lefthook:     "lefthook@v0",
 	},
 	Label:      "test ",
 	FixCommand: "test fix",

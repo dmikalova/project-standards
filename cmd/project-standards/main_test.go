@@ -38,6 +38,8 @@ func (f *fakeChecker) CommitMessage(path string) error { return f.do("commit-msg
 func (f *fakeChecker) Drift() error                    { return f.do("drift") }
 
 func (f *fakeChecker) WriteGenerated() error { return f.do("write-generated") }
+func (f *fakeChecker) Hooks() error          { return f.do("hooks") }
+func (f *fakeChecker) InstallHooks() error   { return f.do("install-hooks") }
 
 func (f *fakeChecker) Spell(write bool) error {
 	if write {
@@ -59,7 +61,7 @@ func TestRun(t *testing.T) {
 		{
 			name:   "check runs every check",
 			args:   []string{"check"},
-			ran:    []string{"markdown", "spell", "secrets", "commits", "drift"},
+			ran:    []string{"markdown", "spell", "secrets", "commits", "drift", "hooks"},
 			stdout: "ALL GREEN\n",
 		},
 		{
@@ -67,21 +69,21 @@ func TestRun(t *testing.T) {
 			args:   []string{"check"},
 			fail:   "spell",
 			status: 1,
-			ran:    []string{"markdown", "spell", "secrets", "commits", "drift"},
+			ran:    []string{"markdown", "spell", "secrets", "commits", "drift", "hooks"},
 			stdout: "project-standards spell: spell failed\n",
 			stderr: "project-standards: failed: spell\n",
 		},
 		{
 			name: "fix regenerates, then fixes",
 			args: []string{"fix"},
-			ran:  []string{"write-generated", "markdown-fix", "spell-fix"},
+			ran:  []string{"write-generated", "install-hooks", "markdown-fix", "spell-fix"},
 		},
 		{
 			name:   "fix stops at a failure",
 			args:   []string{"fix"},
 			fail:   "markdown-fix",
 			status: 1,
-			ran:    []string{"write-generated", "markdown-fix"},
+			ran:    []string{"write-generated", "install-hooks", "markdown-fix"},
 			stderr: "project-standards: markdown-fix failed\n",
 		},
 		{name: "one check", args: []string{"commits"}, ran: []string{"commits"}},

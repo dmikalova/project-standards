@@ -43,6 +43,10 @@ const (
 	// on them in every commit and CI run, and the conformance bot bumps each
 	// affected module to its fixed version as a weekly backstop.
 	govulncheck = "golang.org/x/vuln/cmd/govulncheck@v1.8.0"
+
+	// lefthook runs the git hooks. ci:fix installs them with it when lefthook
+	// is not on PATH, and ci:check names it in the install command it prints.
+	lefthook = "github.com/evilmartians/lefthook/v2@v2.2.2"
 )
 
 // SharedTools pins the tools of the shared, language-independent checks. It is
@@ -53,6 +57,7 @@ var SharedTools = checks.Tools{
 	Gitleaks:     gitleaks,
 	GoldmarkLint: goldmarkLint,
 	Misspell:     misspell,
+	Lefthook:     lefthook,
 }
 
 // shared runs the shared checks for the targets.

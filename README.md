@@ -21,7 +21,10 @@ and the vocabulary in [`CONTEXT.md`](CONTEXT.md).
   releases and deploys every project, chosen by its languages and `kind`.
 - **Hooks:** the base [`lefthook.jsonc`](lefthook.jsonc) runs the full check on
   every commit and lints the commit message. The lint rejects agent
-  attribution, such as a `Co-authored-by` trailer for Claude or Copilot.
+  attribution, such as a `Co-authored-by` trailer for Claude or Copilot. The
+  fix command (`mage ci:fix` or `project-standards fix`) installs the hooks,
+  and the check command fails outside CI when they are missing or lefthook is
+  not on PATH.
 - **Conformance:** a weekly workflow keeps the standard files current in every
   project with the `mklv-conform` topic.
 
@@ -77,7 +80,8 @@ Validate locally with `project-standards fix && project-standards check`.
   }
   ```
 
-  Run `lefthook install` after cloning.
+  Run `mage ci:fix` (Go) or `project-standards fix` after cloning. It installs
+  the hooks. The check command fails until they are installed.
 
 - `paseo.json` sets the [Paseo](https://paseo.sh) worktree setup. Each new
   worktree is trusted for Claude Code (`paseo-trust`, in the den Paseo image)
