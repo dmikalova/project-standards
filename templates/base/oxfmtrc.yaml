@@ -6,7 +6,10 @@
 # owns, and the generated configs, which project-standards owns.
 #   **/testdata/**: test fixtures. Tests often compare them byte for byte.
 #   **/*.min.js, **/*.min.css: minified third-party code.
+#   **/*.sops.json: SOPS writes these encrypted files on every edit, with
+#   tabs, so SOPS owns their format.
 ignorePatterns:
   - "**/testdata/**"
   - "**/*.min.css"
   - "**/*.min.js"
+  - "**/*.sops.json"

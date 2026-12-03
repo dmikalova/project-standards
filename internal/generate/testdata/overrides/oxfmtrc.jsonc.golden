@@ -9,6 +9,7 @@
     "**/testdata/**",
     "**/*.min.css",
     "**/*.min.js",
+    "**/*.sops.json",
     "static/vendor/**"
   ],
   "printWidth": 80

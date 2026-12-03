@@ -8,6 +8,7 @@
   "ignorePatterns": [
     "**/testdata/**",
     "**/*.min.css",
-    "**/*.min.js"
+    "**/*.min.js",
+    "**/*.sops.json"
   ]
 }
