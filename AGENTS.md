@@ -2,7 +2,9 @@
 
 Conventions specific to this repository, which holds the standards every project
 follows and the automation that applies them. See `docs/adr/` for the design and
-`CONTEXT.md` for the vocabulary.
+`CONTEXT.md` for the vocabulary. Written standards, such as
+`docs/standards/cookies-and-privacy.md`, are in `docs/standards/`. Check a
+change that adds a cookie or a third-party resource against that standard.
 
 ## Validating
 

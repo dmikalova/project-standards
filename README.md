@@ -28,6 +28,15 @@ and the vocabulary in [`CONTEXT.md`](CONTEXT.md).
 - **Conformance:** a weekly workflow keeps the standard files current in every
   project with the `mklv-conform` topic.
 
+## Written standards
+
+Some standards are rules for the code and the sites, not files or checks.
+Reviews check changes against them.
+
+| Standard | Covers | ADR |
+| --- | --- | --- |
+| [Cookies and privacy](docs/standards/cookies-and-privacy.md) | Cookies, third-party resources, analytics, the privacy section, accounts | 0012 |
+
 ## Using it
 
 ### Go projects
