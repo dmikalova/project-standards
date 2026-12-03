@@ -1,0 +1,27 @@
+# Base settings of the trackers check (docs/standards/cookies-and-privacy.md,
+# ADR 0012). The check has no config file, so ci:trackers reads these.
+#
+# skip: true turns the check off, for a project that serves no web page.
+# hosts: third-party hosts that set cookies or track the visitor. A host also
+#   matches its subdomains. A host with a path matches only that path.
+# exclude: path globs (** matches any number of directories) never checked.
+skip: false
+hosts:
+  - accounts.google.com/gsi
+  - ads-twitter.com
+  - analytics.tiktok.com
+  - bat.bing.com
+  - clarity.ms
+  - connect.facebook.net
+  - doubleclick.net
+  - fonts.googleapis.com
+  - fonts.gstatic.com
+  - google-analytics.com
+  - googleadservices.com
+  - googlesyndication.com
+  - googletagmanager.com
+  - hotjar.com
+  - mc.yandex.ru
+  - snap.licdn.com
+  - youtube.com/embed
+exclude: []

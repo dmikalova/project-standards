@@ -8,7 +8,8 @@ and the vocabulary in [`CONTEXT.md`](CONTEXT.md).
 
 - **Shared checks:** formatting, build, vet, lint and known vulnerabilities
   (Go), formatting of the other files except Markdown (oxfmt, ADR 0013),
-  Markdown, spelling, secrets and commit messages. Every tool is pinned in
+  Markdown, spelling, secrets, third-party trackers (the cookie and privacy
+  standard) and commit messages. Every tool is pinned in
   [`ci/tools.go`](ci/tools.go). oxfmt is not a Go program: the first run
   downloads its pinned release, verifies the SHA-256 and caches it in the
   user cache directory. A Node or Deno project formats with its own tool,
@@ -41,6 +42,10 @@ Reviews check changes against them.
 | Standard | Covers | ADR |
 | --- | --- | --- |
 | [Cookies and privacy](docs/standards/cookies-and-privacy.md) | Cookies, third-party resources, analytics, the privacy section, accounts | 0012 |
+
+The `trackers` check enforces part of the cookie and privacy standard. It
+fails if a page source names a known tracker host. A project that serves no
+web page sets `"tools": {"trackers": {"skip": true}}` in `mklv.config.json`.
 
 ## Using it
 

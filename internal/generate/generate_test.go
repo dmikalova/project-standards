@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -400,6 +401,68 @@ func TestFilesAreGenerated(t *testing.T) {
 	for _, f := range files {
 		if !IsGenerated(f.Content) {
 			t.Errorf("%s does not carry the generated header", f.Path)
+		}
+	}
+}
+
+func TestTrackerSettings(t *testing.T) {
+	base, err := TrackerSettings(&config.Project{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.Skip || len(base.Hosts) == 0 || len(base.Exclude) != 0 {
+		t.Errorf("base settings = %+v", base)
+	}
+	p, err := config.Parse([]byte(
+		`{"tools":{"trackers":{"skip":true,"hosts":["t.example"],"exclude":["vendor/**"]}}}`,
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := TrackerSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Trackers{
+		Skip:    true,
+		Hosts:   append(slices.Clone(base.Hosts), "t.example"),
+		Exclude: []string{"vendor/**"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("TrackerSettings = %+v, want %+v", got, want)
+	}
+	p, err = config.Parse([]byte(`{"tools":{"trackers":{"allow":[]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TrackerSettings(p); err == nil ||
+		!strings.Contains(err.Error(), `tools.trackers: json: unknown field "allow"`) {
+		t.Errorf("unknown key: err = %v", err)
+	}
+	p, err = config.Parse([]byte(`{"tools":{"trackers":{"hosts":{"a":1}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TrackerSettings(p); err == nil ||
+		!strings.Contains(err.Error(), "tools.trackers: hosts: cannot merge") {
+		t.Errorf("conflict: err = %v", err)
+	}
+}
+
+// TestTrackerHostsInStandard keeps the cookie and privacy standard listing
+// every host that the trackers check looks for.
+func TestTrackerHostsInStandard(t *testing.T) {
+	standard, err := os.ReadFile("../../docs/standards/cookies-and-privacy.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := TrackerSettings(&config.Project{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range s.Hosts {
+		if !bytes.Contains(standard, []byte("`"+h+"`")) {
+			t.Errorf("the standard does not list %s", h)
 		}
 	}
 }

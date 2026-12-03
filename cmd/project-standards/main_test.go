@@ -35,6 +35,7 @@ func (f *fakeChecker) FormatFix() error                { return f.do("format-fix
 func (f *fakeChecker) Markdown() error                 { return f.do("markdown") }
 func (f *fakeChecker) MarkdownFix() error              { return f.do("markdown-fix") }
 func (f *fakeChecker) Secrets() error                  { return f.do("secrets") }
+func (f *fakeChecker) Trackers() error                 { return f.do("trackers") }
 func (f *fakeChecker) Commits() error                  { return f.do("commits") }
 func (f *fakeChecker) CommitMessage(path string) error { return f.do("commit-msg:" + path) }
 func (f *fakeChecker) Drift() error                    { return f.do("drift") }
@@ -61,9 +62,18 @@ func TestRun(t *testing.T) {
 		stderr string
 	}{
 		{
-			name:   "check runs every check",
-			args:   []string{"check"},
-			ran:    []string{"format", "markdown", "spell", "secrets", "commits", "drift", "hooks"},
+			name: "check runs every check",
+			args: []string{"check"},
+			ran: []string{
+				"format",
+				"markdown",
+				"spell",
+				"secrets",
+				"trackers",
+				"commits",
+				"drift",
+				"hooks",
+			},
 			stdout: "ALL GREEN\n",
 		},
 		{
@@ -71,7 +81,16 @@ func TestRun(t *testing.T) {
 			args:   []string{"check"},
 			fail:   "spell",
 			status: 1,
-			ran:    []string{"format", "markdown", "spell", "secrets", "commits", "drift", "hooks"},
+			ran: []string{
+				"format",
+				"markdown",
+				"spell",
+				"secrets",
+				"trackers",
+				"commits",
+				"drift",
+				"hooks",
+			},
 			stdout: "project-standards spell: spell failed\n",
 			stderr: "project-standards: failed: spell\n",
 		},

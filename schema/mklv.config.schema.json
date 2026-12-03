@@ -93,6 +93,25 @@
               "$ref": "#/$defs/stringList"
             }
           }
+        },
+        "trackers": {
+          "description": "Settings of the trackers check, which fails when a site file names a third-party tracker host (docs/standards/cookies-and-privacy.md).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "skip": {
+              "description": "true turns the check off, for a project that serves no web page.",
+              "type": "boolean"
+            },
+            "hosts": {
+              "description": "Third-party hosts that set cookies or track. A host also matches its subdomains.",
+              "$ref": "#/$defs/stringList"
+            },
+            "exclude": {
+              "description": "Path globs never checked; ** matches any number of directories.",
+              "$ref": "#/$defs/stringList"
+            }
+          }
         }
       }
     },

@@ -343,21 +343,53 @@ type Misspell struct {
 
 // MisspellSettings returns the project's merged misspell settings.
 func MisspellSettings(p *config.Project) (Misspell, error) {
-	m, err := merged("misspell", "misspell.yaml", p)
-	if err != nil {
-		return Misspell{}, err
-	}
-	// The merged tree only holds JSON-compatible values, so it always marshals.
-	data, _ := json.Marshal(m)
 	var s Misspell
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
-		return Misspell{}, fmt.Errorf("tools.misspell: %w", err)
+	if err := settings("misspell", "misspell.yaml", p, &s); err != nil {
+		return Misspell{}, err
 	}
 	s.Locale = strings.ToUpper(s.Locale)
 	if s.Locale != "" && s.Locale != "US" && s.Locale != "UK" {
 		return Misspell{}, fmt.Errorf("tools.misspell.locale: %q is not US or UK", s.Locale)
 	}
 	return s, nil
+}
+
+// Trackers holds the settings of the trackers check, which enforces the
+// cookie and privacy standard (ADR 0012). They come from the base in
+// templates/base/trackers.yaml merged with tools.trackers.
+type Trackers struct {
+	// Skip turns the check off, for a project that serves no web page.
+	Skip bool `json:"skip"`
+	// Hosts lists the third-party hosts that set cookies or track. A host
+	// also matches its subdomains.
+	Hosts []string `json:"hosts"`
+	// Exclude lists path globs never checked. ** matches any number of
+	// directories.
+	Exclude []string `json:"exclude"`
+}
+
+// TrackerSettings returns the project's merged trackers settings.
+func TrackerSettings(p *config.Project) (Trackers, error) {
+	var s Trackers
+	if err := settings("trackers", "trackers.yaml", p, &s); err != nil {
+		return Trackers{}, err
+	}
+	return s, nil
+}
+
+// settings merges a check's base settings with the project's override and
+// decodes them into out. An unknown key is an error.
+func settings(tool, base string, p *config.Project, out any) error {
+	m, err := merged(tool, base, p)
+	if err != nil {
+		return err
+	}
+	// The merged tree only holds JSON-compatible values, so it always marshals.
+	data, _ := json.Marshal(m)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("tools.%s: %w", tool, err)
+	}
+	return nil
 }

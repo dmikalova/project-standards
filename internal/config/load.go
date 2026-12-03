@@ -21,6 +21,7 @@ var Kinds = []string{"cli", "cloudrun", "image", "library", "infra"}
 // tools.<name>.
 var Tools = []string{
 	"commitlint", "gitleaks", "golangci", "lefthook", "markdownlint", "misspell", "oxfmt", "pnpm",
+	"trackers",
 }
 
 // Project is a parsed mklv.config.json. Every field is optional, and a project

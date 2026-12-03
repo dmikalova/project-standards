@@ -69,6 +69,9 @@ short:
   export exist before accounts launch.
 - A review of a change that adds a cookie or a third-party resource checks
   the change against the standard.
+- The `trackers` check fails if a page source names a known tracker host.
+  The standard lists the hosts. A project that serves no page turns the
+  check off with `tools.trackers.skip` in `mklv.config.json`.
 
 ## Consequences
 

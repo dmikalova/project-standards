@@ -117,6 +117,7 @@ func Check(ctx context.Context) error {
 		Markdown,
 		Spell,
 		Secrets,
+		Trackers,
 		Commits,
 		Drift,
 		Hooks,
