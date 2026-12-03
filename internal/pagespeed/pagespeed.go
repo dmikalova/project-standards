@@ -1,0 +1,308 @@
+// Package pagespeed runs Lighthouse on a public page through the PageSpeed
+// Insights API and reports the category scores and the audits that lose
+// points. The pagespeed mage namespace is its command line.
+package pagespeed
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Defaults for the API and the key.
+const (
+	// APIURL is the PageSpeed Insights v5 endpoint.
+	APIURL = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
+	// KeyEnv overrides the key from Secret Manager.
+	KeyEnv = "PAGESPEED_API_KEY"
+	// SecretName is the Secret Manager secret that holds the key as JSON
+	// ({"PAGESPEED_API_KEY": "..."}); infrastructure gcp/infra/baseline makes it.
+	SecretName = "pagespeed"
+	// SecretProject is the GCP project of the secret.
+	SecretProject = "mklv-infrastructure"
+)
+
+// Categories are the Lighthouse categories every run scores, in report order.
+var Categories = []string{"performance", "accessibility", "best-practices", "seo"}
+
+// Strategies are the device profiles every check runs.
+var Strategies = []string{"mobile", "desktop"}
+
+// Client calls the PageSpeed Insights API.
+type Client struct {
+	// HTTP sends the requests. A run takes up to about a minute.
+	HTTP *http.Client
+	// BaseURL is the API endpoint, APIURL outside tests.
+	BaseURL string
+	// Key is the API key.
+	Key string
+}
+
+// NewClient returns a client for the real API.
+func NewClient(key string) Client {
+	return Client{HTTP: &http.Client{Timeout: 3 * time.Minute}, BaseURL: APIURL, Key: key}
+}
+
+// Score is one category's score, 0 to 100.
+type Score struct {
+	ID    string
+	Title string
+	Score int
+}
+
+// Audit is an audit that loses points in a category.
+type Audit struct {
+	Category string
+	ID       string
+	Title    string
+	// Display is Lighthouse's short value, such as "2.1 s", or empty.
+	Display string
+	Score   int
+}
+
+// Report is the result of one run.
+type Report struct {
+	URL               string
+	Strategy          string
+	LighthouseVersion string
+	Scores            []Score
+	Failing           []Audit
+}
+
+// response is the part of the API response a Report needs.
+type response struct {
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+	Lighthouse *struct {
+		FinalURL   string `json:"finalDisplayedUrl"`
+		Version    string `json:"lighthouseVersion"`
+		Categories map[string]struct {
+			Title     string   `json:"title"`
+			Score     *float64 `json:"score"`
+			AuditRefs []struct {
+				ID     string  `json:"id"`
+				Weight float64 `json:"weight"`
+			} `json:"auditRefs"`
+		} `json:"categories"`
+		Audits map[string]struct {
+			Title        string   `json:"title"`
+			Score        *float64 `json:"score"`
+			DisplayValue string   `json:"displayValue"`
+		} `json:"audits"`
+	} `json:"lighthouseResult"`
+}
+
+// Run runs Lighthouse on pageURL with the given strategy. It returns the
+// report and the raw API response, which holds the full Lighthouse result.
+func (c Client) Run(ctx context.Context, pageURL, strategy string) (Report, []byte, error) {
+	q := url.Values{"url": {pageURL}, "strategy": {strategy}, "key": {c.Key}}
+	for _, cat := range Categories {
+		q.Add("category", cat)
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		c.BaseURL+"?"+q.Encode(),
+		http.NoBody,
+	)
+	if err != nil {
+		return Report{}, nil, fmt.Errorf("pagespeed: %w", err)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		// The URL holds the key, so the error is reported without it.
+		if uerr, ok := errors.AsType[*url.Error](err); ok {
+			err = uerr.Err
+		}
+		return Report{}, nil, fmt.Errorf("pagespeed: %s %s: %w", strategy, pageURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return Report{}, nil, fmt.Errorf("pagespeed: read response: %w", err)
+	}
+	r, err := Parse(body)
+	if err != nil {
+		return Report{}, body, fmt.Errorf(
+			"pagespeed: %s %s (HTTP %d): %w",
+			strategy,
+			pageURL,
+			resp.StatusCode,
+			err,
+		)
+	}
+	r.Strategy = strategy
+	return r, body, nil
+}
+
+// Parse reads an API response into a Report. Failing audits are the weighted
+// audits of each category with a score below 100, worst first.
+func Parse(body []byte) (Report, error) {
+	var resp response
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return Report{}, fmt.Errorf("decode response: %w", err)
+	}
+	if resp.Error != nil {
+		return Report{}, errors.New(resp.Error.Message)
+	}
+	lh := resp.Lighthouse
+	if lh == nil {
+		return Report{}, errors.New("response has no lighthouseResult")
+	}
+	r := Report{URL: lh.FinalURL, LighthouseVersion: lh.Version}
+	for _, id := range Categories {
+		cat, ok := lh.Categories[id]
+		if !ok || cat.Score == nil {
+			continue
+		}
+		r.Scores = append(r.Scores, Score{ID: id, Title: cat.Title, Score: percent(*cat.Score)})
+		var failing []Audit
+		for _, ref := range cat.AuditRefs {
+			a, ok := lh.Audits[ref.ID]
+			if ref.Weight == 0 || !ok || a.Score == nil || *a.Score >= 1 {
+				continue
+			}
+			failing = append(failing, Audit{
+				Category: id,
+				ID:       ref.ID,
+				Title:    a.Title,
+				Display:  a.DisplayValue,
+				Score:    percent(*a.Score),
+			})
+		}
+		slices.SortStableFunc(failing, func(a, b Audit) int { return a.Score - b.Score })
+		r.Failing = append(r.Failing, failing...)
+	}
+	return r, nil
+}
+
+// percent turns a 0..1 Lighthouse score into a rounded 0..100 score.
+func percent(s float64) int {
+	return int(s*100 + 0.5)
+}
+
+// Format writes a report as text: a score line, then the failing audits by
+// category.
+func Format(r Report) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s (%s, Lighthouse %s)\n", r.URL, r.Strategy, r.LighthouseVersion)
+	parts := make([]string, 0, len(r.Scores))
+	for _, s := range r.Scores {
+		parts = append(parts, fmt.Sprintf("%s %d", s.Title, s.Score))
+	}
+	b.WriteString("  " + strings.Join(parts, " · ") + "\n")
+	last := ""
+	for _, a := range r.Failing {
+		if a.Category != last {
+			fmt.Fprintf(&b, "  %s:\n", a.Category)
+			last = a.Category
+		}
+		line := fmt.Sprintf("    %3d  %s", a.Score, a.Title)
+		if a.Display != "" {
+			line += " (" + a.Display + ")"
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// Command runs a program and returns its standard output.
+type Command func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+// ExecCommand runs a real program.
+func ExecCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return out, nil
+}
+
+// Key returns the API key: $PAGESPEED_API_KEY, else the pagespeed secret in
+// Secret Manager, read with gcloud.
+func Key(ctx context.Context, getenv func(string) string, run Command) (string, error) {
+	if k := getenv(KeyEnv); k != "" {
+		return k, nil
+	}
+	out, err := run(ctx, "gcloud", "secrets", "versions", "access", "latest",
+		"--secret="+SecretName, "--project="+SecretProject)
+	if err != nil {
+		return "", fmt.Errorf(
+			"pagespeed: set %s or allow gcloud to read secret %s: %w",
+			KeyEnv,
+			SecretName,
+			err,
+		)
+	}
+	var data map[string]string
+	if err := json.Unmarshal(out, &data); err != nil {
+		return "", fmt.Errorf("pagespeed: secret %s is not JSON: %w", SecretName, err)
+	}
+	k := data[KeyEnv]
+	if k == "" {
+		return "", fmt.Errorf("pagespeed: secret %s has no %s", SecretName, KeyEnv)
+	}
+	return k, nil
+}
+
+// NormalizeURL adds https:// to a bare host, such as "learn.keyforge.cards".
+func NormalizeURL(raw string) (string, error) {
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("pagespeed: %q is not a page URL", raw)
+	}
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String(), nil
+}
+
+// ReportName is the file name of a raw report: the host and path, then the
+// strategy, such as "learn.keyforge.cards_glossary-mobile.json".
+func ReportName(pageURL, strategy string) string {
+	u, err := url.Parse(pageURL)
+	name := pageURL
+	if err == nil {
+		name = u.Host + strings.TrimSuffix(u.Path, "/")
+	}
+	name = strings.NewReplacer("/", "_", ":", "_", "?", "_", "&", "_", "=", "_").Replace(name)
+	return name + "-" + strategy + ".json"
+}
+
+// Check runs every strategy on pageURL, writes each raw response to dir and
+// writes the formatted reports to out. It runs every strategy even after one
+// fails, then returns the errors together.
+func Check(ctx context.Context, c Client, pageURL, dir string, out io.Writer) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("pagespeed: %w", err)
+	}
+	var errs []error
+	for _, strategy := range Strategies {
+		r, raw, err := c.Run(ctx, pageURL, strategy)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		path := filepath.Join(dir, ReportName(pageURL, strategy))
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			errs = append(errs, fmt.Errorf("pagespeed: %w", err))
+			continue
+		}
+		_, _ = fmt.Fprintf(out, "%s  full report: %s\n\n", Format(r), path)
+	}
+	return errors.Join(errs...)
+}

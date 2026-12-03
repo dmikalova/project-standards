@@ -7,6 +7,8 @@ package main
 import (
 	// mage:import ci
 	"github.com/dmikalova/project-standards/ci"
+	// mage:import pagespeed
+	_ "github.com/dmikalova/project-standards/pagespeed"
 )
 
 func init() {
@@ -17,6 +19,7 @@ func init() {
 		{Name: "conform", Test: "./internal/conform/", Count: "./internal/conform/"},
 		{Name: "config", Test: "./internal/config/", Count: "./internal/config/"},
 		{Name: "generate", Test: "./internal/generate/", Count: "./internal/generate/"},
+		{Name: "pagespeed", Test: "./internal/pagespeed/", Count: "./internal/pagespeed/"},
 		{Name: "compress", Test: "./web/compress/", Count: "./web/compress/"},
 		{Name: "ratelimit", Test: "./web/ratelimit/", Count: "./web/ratelimit/"},
 	}

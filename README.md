@@ -72,6 +72,25 @@ func init() {
 
 Validate locally with `mage ci:fix && mage ci:check`.
 
+### Lighthouse scores
+
+A site imports the `pagespeed` package to score its pages with the same test
+that pagespeed.web.dev runs:
+
+```go
+import (
+ //mage:import pagespeed
+ _ "github.com/dmikalova/project-standards/pagespeed"
+)
+```
+
+Run `mage pagespeed:check learn.keyforge.cards`. The target runs the mobile
+and desktop profiles and prints the performance, accessibility, best practices
+and SEO scores, then the audits that lose points. It saves each full
+Lighthouse result as JSON in `$TMPDIR/pagespeed/`. The API key comes from
+`$PAGESPEED_API_KEY`, or from the `pagespeed` secret in Secret Manager through
+`gcloud`. The infrastructure stack `gcp/infra/baseline` makes the key.
+
 ### Other projects
 
 Install the binary (dotfiles does this):
