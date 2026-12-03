@@ -1,0 +1,12 @@
+# Base oxfmt config, written to .oxfmtrc.jsonc (ADR 0013). Every oxfmt option
+# not listed here stays at its default.
+#
+# ignorePatterns: files that another tool or another project owns. oxfmt never
+# formats them. The format check also skips Markdown, which goldmark-lint
+# owns, and the generated configs, which project-standards owns.
+#   **/testdata/**: test fixtures. Tests often compare them byte for byte.
+#   **/*.min.js, **/*.min.css: minified third-party code.
+ignorePatterns:
+  - "**/testdata/**"
+  - "**/*.min.css"
+  - "**/*.min.js"

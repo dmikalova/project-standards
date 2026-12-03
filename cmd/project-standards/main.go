@@ -1,6 +1,7 @@
 // Command project-standards runs the shared, language-independent checks in
-// projects that do not use Go as their task runner (ADR 0002): Markdown,
-// spelling, secrets, commit messages and drift of the generated configs. Go
+// projects that do not use Go as their task runner (ADR 0002): formatting,
+// Markdown, spelling, secrets, commit messages and drift of the generated
+// configs. Go
 // projects get the same checks from the ci package's mage targets. It also
 // runs conformance (ADR 0007) in any project.
 //
@@ -17,6 +18,7 @@
 //	check     run every check, modifying nothing
 //	fix       apply the autofixes, regenerate the generated configs and
 //	          install the lefthook git hooks
+//	format    check the formatting of files that are not Go or Markdown
 //	markdown  lint Markdown
 //	spell     check spelling
 //	secrets   scan history, staged and unstaged changes for secrets
@@ -30,7 +32,8 @@
 //	version   print the version
 //
 // It runs in the project root. The tools run with `go run pkg@version`, pinned
-// by the ci package, so Go must be installed; the project itself needs no
+// by the ci package, so Go must be installed; oxfmt downloads as a pinned
+// release binary on the first run; the project itself needs no
 // go.mod. Without one, the Go-only generated configs are neither written nor
 // checked, and spelling only checks text files. CI_COMMIT_RANGE, as
 // "<from>..<to>", makes commits lint exactly that range.
@@ -139,6 +142,8 @@ type actionUpdater func() (*actions.Report, error)
 
 // A checker is the shared checks the commands run.
 type checker interface {
+	Format() error
+	FormatFix() error
 	Markdown() error
 	MarkdownFix() error
 	Spell(write bool) error
@@ -159,6 +164,7 @@ type command struct {
 
 // checkCommands are the checks, in the order the check command runs them.
 var checkCommands = []command{
+	{"format", checker.Format},
 	{"markdown", checker.Markdown},
 	{"spell", func(c checker) error { return c.Spell(false) }},
 	{"secrets", checker.Secrets},
@@ -180,6 +186,8 @@ Commands:
   check     run every check, modifying nothing
   fix       apply the autofixes, regenerate the generated configs and
             install the lefthook git hooks
+  format    check the formatting of files that are not Go or Markdown, with
+            oxfmt
   markdown  lint Markdown with goldmark-lint
   spell     check spelling with misspell
   secrets   scan history, staged and unstaged changes with gitleaks
@@ -289,12 +297,13 @@ func check(stdout io.Writer, c checker) error {
 }
 
 // fix regenerates the generated configs first, so the fixers run with them,
-// installs the git hooks, then applies goldmark-lint's and misspell's fixes. Issues a fixer cannot fix
-// are left for check to report.
+// installs the git hooks, then applies oxfmt's, goldmark-lint's and misspell's
+// fixes. Issues a fixer cannot fix are left for check to report.
 func fix(c checker) error {
 	for _, step := range []func() error{
 		c.WriteGenerated,
 		c.InstallHooks,
+		c.FormatFix,
 		c.MarkdownFix,
 		func() error { return c.Spell(true) },
 	} {

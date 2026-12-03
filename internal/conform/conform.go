@@ -183,7 +183,9 @@ func (c *conformer) standardFiles(goModule bool) ([]generate.File, error) {
 // without the generated header was written by hand: it is reported, not
 // overwritten, because deleting it could silently drop real exclusions.
 func (c *conformer) generated(p *config.Project, goModule bool) ([]generate.File, error) {
-	all, err := generate.Files(p, generate.Langs{Go: goModule, Node: generate.Detect(c.dir).Node})
+	langs := generate.Detect(c.dir)
+	langs.Go = goModule
+	all, err := generate.Files(p, langs)
 	if err != nil {
 		c.find(ruleConfig, config.FileName, err.Error()+"; the generated configs were not written")
 		return nil, nil

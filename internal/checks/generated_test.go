@@ -13,7 +13,7 @@ func generatedPaths(t *testing.T) []string {
 	var paths []string
 	for _, name := range []string{
 		".commitlint.yaml", ".gitleaks.toml", ".golangci.yaml",
-		".markdownlint-cli2.yaml", ".ruleguard.go",
+		".markdownlint-cli2.yaml", ".oxfmtrc.jsonc", ".ruleguard.go",
 	} {
 		if _, err := os.Stat(name); err == nil {
 			paths = append(paths, name)
@@ -30,10 +30,10 @@ func TestWriteGeneratedAndDrift(t *testing.T) {
 	}{
 		{"go module", true, []string{
 			".commitlint.yaml", ".gitleaks.toml", ".golangci.yaml",
-			".markdownlint-cli2.yaml", ".ruleguard.go",
+			".markdownlint-cli2.yaml", ".oxfmtrc.jsonc", ".ruleguard.go",
 		}},
 		{"no go module", false, []string{
-			".commitlint.yaml", ".gitleaks.toml", ".markdownlint-cli2.yaml",
+			".commitlint.yaml", ".gitleaks.toml", ".markdownlint-cli2.yaml", ".oxfmtrc.jsonc",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

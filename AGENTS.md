@@ -12,6 +12,19 @@ Run `mage ci:fix && mage ci:check` before calling work done. This repo imports
 its own `ci` package, so it checks itself with the same targets it gives every Go
 project.
 
+## Tool pins
+
+All tool versions are in `ci/tools.go`. oxfmt is a release binary, not a
+`go run` package (ADR 0013). To bump oxfmt:
+
+1. Change the release tag and the version.
+2. Get the SHA-256 of each archive from the `digest` field in
+   `gh api repos/oxc-project/oxc/releases/tags/<tag>`. The release has no
+   checksum file.
+3. Run `mage ci:fix` and commit the formatting changes with the bump.
+
+A bump can reformat files in every project. Tell the user before you bump.
+
 ## Workflows and actions
 
 | File                         | Purpose                                                    |

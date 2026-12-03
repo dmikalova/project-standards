@@ -67,6 +67,10 @@
           "description": "Written to lefthook-local.yaml, in lefthook's config schema. It merges after the shared hooks, so it is how a project excludes paths from one, e.g. pre-commit.commands.no-shell-scripts.exclude.",
           "$ref": "#/$defs/override"
         },
+        "oxfmt": {
+          "description": "Merged onto the base .oxfmtrc.jsonc, in oxfmt's config schema. Not used in a Node or Deno project, which formats with its own tool. Add ignorePatterns for files that another tool writes.",
+          "$ref": "#/$defs/override"
+        },
         "pnpm": {
           "description": "Merged onto the base pnpm-workspace.yaml of a Node project, in pnpm's settings schema. Put packages and allowBuilds here.",
           "$ref": "#/$defs/override"

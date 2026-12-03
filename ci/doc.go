@@ -19,8 +19,10 @@
 // configs; Check only verifies and never writes a file. The documented local
 // validator is `mage ci:fix && mage ci:check`.
 //
-// Every tool is run with `go run pkg@version`, pinned in tools.go, so none of
-// them enter the project's dependency graph.
+// Every Go tool is run with `go run pkg@version`, pinned in tools.go, so none
+// of them enter the project's dependency graph. oxfmt, which is not a Go
+// program, runs as a pinned release binary that is downloaded, verified and
+// cached on its first run (ADR 0013).
 //
 // ci:check includes ci:vuln, so a new vulnerability advisory fails the next
 // commit (govulncheck needs network access for its database).

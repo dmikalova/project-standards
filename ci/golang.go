@@ -10,11 +10,15 @@ import (
 	"github.com/dmikalova/project-standards/internal/checks"
 )
 
-// Format fails if a formatter or go fix would change a Go file.
-// The formatters are golines (gofmt plus long-line shortening) and gci. It
-// writes nothing: each tool lists what it would change, and ci:fix applies the
-// changes.
+// Format fails if a formatter or go fix would change a file.
+// The Go formatters are golines (gofmt plus long-line shortening) and gci.
+// oxfmt formats the files that are not Go or Markdown, such as JavaScript,
+// CSS, JSON, YAML, TOML and HTML (ADR 0013). It writes nothing: each tool
+// lists what it would change, and ci:fix applies the changes.
 func Format() error {
+	if err := shared.Format(); err != nil {
+		return err
+	}
 	files, err := goFiles()
 	if err != nil {
 		return err

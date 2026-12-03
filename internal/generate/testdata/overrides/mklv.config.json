@@ -48,6 +48,10 @@
       "locale": "us",
       "exclude": { "replace": ["docs/**"] }
     },
+    "oxfmt": {
+      "ignorePatterns": ["static/vendor/**"],
+      "printWidth": 80
+    },
     "lefthook": {
       "pre-commit": {
         "commands": {

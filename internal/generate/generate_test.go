@@ -30,9 +30,15 @@ func TestGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files, err := Files(p, Langs{Go: true, Node: true})
-			if err != nil {
-				t.Fatal(err)
+			// A Node project gets the pnpm settings and any other project the oxfmt
+			// config, so the case renders both.
+			var files []File
+			for _, langs := range []Langs{{Go: true, Node: true}, {Go: true}} {
+				some, err := Files(p, langs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, some...)
 			}
 			for _, f := range files {
 				if f.Path == RuleguardPath {
@@ -110,7 +116,9 @@ func TestFilesWithoutGoModule(t *testing.T) {
 	for _, f := range files {
 		paths = append(paths, f.Path)
 	}
-	want := []string{".commitlint.yaml", ".gitleaks.toml", ".markdownlint-cli2.yaml"}
+	want := []string{
+		".commitlint.yaml", ".gitleaks.toml", ".markdownlint-cli2.yaml", ".oxfmtrc.jsonc",
+	}
 	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("paths without a go.mod = %v, want %v", paths, want)
 	}
@@ -145,8 +153,8 @@ func TestDetect(t *testing.T) {
 		{nil, Langs{}},
 		{[]string{"go.mod"}, Langs{Go: true}},
 		{[]string{"package.json"}, Langs{Node: true}},
-		{[]string{"package.json", "deno.json"}, Langs{}},
-		{[]string{"package.json", "deno.jsonc", "go.mod"}, Langs{Go: true}},
+		{[]string{"package.json", "deno.json"}, Langs{Deno: true}},
+		{[]string{"package.json", "deno.jsonc", "go.mod"}, Langs{Go: true, Deno: true}},
 	}
 	for _, tt := range tests {
 		dir := t.TempDir()
@@ -204,7 +212,7 @@ func TestGoreleaser(t *testing.T) {
 			}
 		}
 	}
-	if files, _ := Files(&config.Project{Name: "x", Kind: "cli"}, Langs{}); len(files) != 3 {
+	if files, _ := Files(&config.Project{Name: "x", Kind: "cli"}, Langs{}); len(files) != 4 {
 		t.Errorf("a cli project without a go.mod got %d files", len(files))
 	}
 }

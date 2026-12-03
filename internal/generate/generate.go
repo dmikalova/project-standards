@@ -39,6 +39,7 @@ type format int
 const (
 	yamlFormat format = iota
 	tomlFormat
+	jsoncFormat
 )
 
 // Langs says which languages a project uses. Some generated configs apply to
@@ -49,6 +50,15 @@ type Langs struct {
 	// Node is true for a TypeScript project on Node (ADR 0008): package.json
 	// is at the root, and deno.json and deno.jsonc are not.
 	Node bool
+	// Deno is true for a Deno project: deno.json or deno.jsonc is at the root.
+	Deno bool
+}
+
+// SharedFormat reports whether the shared oxfmt formatter applies (ADR 0013).
+// A Node project formats with Vite+ and a Deno project with deno fmt, each
+// with its own settings, so the shared formatter would fight them.
+func (l Langs) SharedFormat() bool {
+	return !l.Node && !l.Deno
 }
 
 // Detect returns the languages of the project in dir.
@@ -57,9 +67,11 @@ func Detect(dir string) Langs {
 		_, err := os.Stat(filepath.Join(dir, name))
 		return !errors.Is(err, fs.ErrNotExist)
 	}
+	deno := has("deno.json") || has("deno.jsonc")
 	return Langs{
 		Go:   has("go.mod"),
-		Node: has("package.json") && !has("deno.json") && !has("deno.jsonc"),
+		Node: has("package.json") && !deno,
+		Deno: deno,
 	}
 }
 
@@ -71,6 +83,9 @@ type toolConfig struct {
 	format   format
 	goOnly   bool // generated only in a Go module
 	nodeOnly bool // generated only in a Node project
+
+	// sharedFormat generates the file only where the shared formatter runs.
+	sharedFormat bool
 
 	// overrideOnly generates the file only when the project overrides the
 	// tool. An empty lefthook-local file in every project would be noise.
@@ -89,6 +104,7 @@ type toolConfig struct {
 //   - lefthook merges lefthook-local.yaml after the project-standards remote,
 //     so it is the only layer that can override a shared hook.
 //   - pnpm reads its settings from pnpm-workspace.yaml at the project root.
+//   - oxfmt reads .oxfmtrc.jsonc from the current directory or a parent.
 //
 // misspell has no config file; see Misspell.
 var toolConfigs = []toolConfig{
@@ -121,18 +137,27 @@ var toolConfigs = []toolConfig{
 		format:   yamlFormat,
 		nodeOnly: true,
 	},
+	{
+		tool:         "oxfmt",
+		base:         "oxfmtrc.yaml",
+		path:         ".oxfmtrc.jsonc",
+		format:       jsoncFormat,
+		sharedFormat: true,
+	},
 }
 
 // Files returns the generated files for a project, sorted by path. Only a Go
 // module gets the Go-only files, the golangci-lint config and the ruleguard
-// ruleset. Only a Node project gets the pnpm settings. The output depends only
+// ruleset. Only a Node project gets the pnpm settings. Only a project that is
+// not Node or Deno gets the oxfmt config. The output depends only
 // on the project, its languages and the embedded templates, and keys are
 // sorted, so comparing it with the files on disk detects drift.
 func Files(p *config.Project, langs Langs) ([]File, error) {
 	goModule := langs.Go
 	files := make([]File, 0, len(toolConfigs)+1)
 	for _, tc := range toolConfigs {
-		if tc.goOnly && !goModule || tc.nodeOnly && !langs.Node {
+		if tc.goOnly && !goModule || tc.nodeOnly && !langs.Node ||
+			tc.sharedFormat && !langs.SharedFormat() {
 			continue
 		}
 		if _, ok := p.Tools[tc.tool]; tc.overrideOnly && !ok {
@@ -164,13 +189,20 @@ func (tc toolConfig) render(p *config.Project) (File, error) {
 		return File{}, err
 	}
 	var buf bytes.Buffer
-	buf.WriteString(header(tc.tool))
 	switch tc.format {
+	case jsoncFormat:
+		buf.WriteString(strings.ReplaceAll(header(tc.tool), "#", "//"))
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(merged)
 	case yamlFormat:
+		buf.WriteString(header(tc.tool))
 		enc := yaml.NewEncoder(&buf)
 		enc.SetIndent(2)
 		err = enc.Encode(merged)
 	case tomlFormat:
+		buf.WriteString(header(tc.tool))
 		enc := toml.NewEncoder(&buf)
 		enc.Indent = ""
 		err = enc.Encode(merged)

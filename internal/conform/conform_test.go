@@ -44,7 +44,8 @@ func TestNonGoProject(t *testing.T) {
 	r := mustConform(t, dir, f)
 	want := []string{
 		".commitlint.yaml", ".dockerignore", ".github/workflows/cicd.yaml", ".gitignore",
-		".gitleaks.toml", ".markdownlint-cli2.yaml", "LICENSE", "lefthook.jsonc", "paseo.json",
+		".gitleaks.toml", ".markdownlint-cli2.yaml", ".oxfmtrc.jsonc", "LICENSE", "lefthook.jsonc",
+		"paseo.json",
 	}
 	if !reflect.DeepEqual(r.Changed, want) {
 		t.Errorf("changed %v, want %v", r.Changed, want)
@@ -114,7 +115,8 @@ func TestGoProject(t *testing.T) {
 	r := mustConform(t, dir, f)
 	want := []string{
 		".commitlint.yaml", ".dockerignore", ".github/workflows/cicd.yaml", ".gitignore",
-		".gitleaks.toml", ".golangci.yaml", ".markdownlint-cli2.yaml", ".ruleguard.go",
+		".gitleaks.toml", ".golangci.yaml", ".markdownlint-cli2.yaml", ".oxfmtrc.jsonc",
+		".ruleguard.go",
 		"LICENSE", "go.mod", "go.sum", "lefthook.jsonc", "magefiles/magefile.go",
 		"paseo.json",
 	}

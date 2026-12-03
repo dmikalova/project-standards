@@ -7,10 +7,15 @@ and the vocabulary in [`CONTEXT.md`](CONTEXT.md).
 ## What a project gets
 
 - **Shared checks:** formatting, build, vet, lint and known vulnerabilities
-  (Go), Markdown, spelling, secrets and commit messages, all Go tools pinned in
-  [`ci/tools.go`](ci/tools.go).
+  (Go), formatting of the other files except Markdown (oxfmt, ADR 0013),
+  Markdown, spelling, secrets and commit messages. Every tool is pinned in
+  [`ci/tools.go`](ci/tools.go). oxfmt is not a Go program: the first run
+  downloads its pinned release, verifies the SHA-256 and caches it in the
+  user cache directory. A Node or Deno project formats with its own tool,
+  so oxfmt does not run there.
 - **Generated tool configs:** `.golangci.yaml`, `.markdownlint-cli2.yaml`,
-  `.gitleaks.toml` and `.commitlint.yaml`, written from the base configs in
+  `.gitleaks.toml`, `.commitlint.yaml` and, outside Node and Deno projects,
+  `.oxfmtrc.jsonc`, written from the base configs in
   [`templates/base/`](templates/base/) merged with the project's overrides,
   for a Node project a `pnpm-workspace.yaml` (ADR 0008),
   and for a Go project of kind cli a `.goreleaser.yaml` that builds its

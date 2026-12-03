@@ -156,3 +156,24 @@ func TestRuleguardImportsKept(t *testing.T) {
 		}
 	}
 }
+
+// TestOxfmtPins keeps each oxfmt asset on the pinned release, with the
+// archive named after the tool it holds and a full SHA-256.
+func TestOxfmtPins(t *testing.T) {
+	if !strings.HasSuffix(oxfmtRelease, "/oxfmt_v"+oxfmt.Version+"/") {
+		t.Errorf("oxfmtRelease %s is not the release of version %s", oxfmtRelease, oxfmt.Version)
+	}
+	for _, p := range []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"} {
+		a, ok := oxfmt.Assets[p]
+		if !ok {
+			t.Errorf("no oxfmt asset for %s", p)
+			continue
+		}
+		if a.URL != oxfmtRelease+a.Member+".tar.gz" {
+			t.Errorf("%s: URL %s does not hold %s", p, a.URL, a.Member)
+		}
+		if len(a.SHA256) != 64 || strings.Trim(a.SHA256, "0123456789abcdef") != "" {
+			t.Errorf("%s: %q is not a hex SHA-256", p, a.SHA256)
+		}
+	}
+}

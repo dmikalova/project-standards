@@ -17,8 +17,8 @@ import (
 // It writes the generated configs first, so the linters run with them,
 // installs the lefthook git hooks, then
 // runs go mod tidy, go fix, golangci-lint --fix, goimports (to repair the
-// imports those rewrites need), the formatters, goldmark-lint --fix and
-// misspell -w. Issues a fixer cannot fix are left for ci:check to
+// imports those rewrites need), the Go formatters, oxfmt, goldmark-lint --fix
+// and misspell -w. Issues a fixer cannot fix are left for ci:check to
 // report; Fix fails only when a tool itself fails.
 func Fix() error {
 	if err := shared.WriteGenerated(); err != nil {
@@ -52,6 +52,9 @@ func Fix() error {
 		if err := sh.RunV("go", gciArgs("write", chunk...)...); err != nil {
 			return err
 		}
+	}
+	if err := shared.FormatFix(); err != nil {
+		return err
 	}
 	if err := shared.MarkdownFix(); err != nil {
 		return err

@@ -25,3 +25,4 @@ The previous toolchain mixed ecosystems: commitlint and semantic-release came fr
 - **Switching to misspell is a deliberate trade-off.** It checks a list of known misspellings and doesn't split identifiers, so some typos inside identifiers get through. In exchange, it doesn't produce typos' false positives.
 - **Dropping semantic-release** removes the `@dmikalova/semantic-release-config` npm package and most of the repository's npm setup. The version bump, tag, changelog and GitHub release are chained together in the workflow.
 - **commitlint's maintenance is a known risk.** The Go port is small and still pre-1.0. Because its programmatic API is simple, replacing it would be easy.
+- **ADR 0013 amends this decision.** oxfmt formats the files that are not Go or Markdown. It is a pinned release binary, not a `go run` package, because no option is a Go program.
