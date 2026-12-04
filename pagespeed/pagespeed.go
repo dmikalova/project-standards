@@ -48,7 +48,8 @@
 // To cut the noise further, each page and strategy runs three times. Each
 // category score and each audit score is the median of the runs, and the
 // saved JSON is the run with the median performance score. A run that fails
-// is an error only when all three fail.
+// is an error only when all three fail. A run that the API refuses for its
+// queries-per-minute quota waits a minute and tries again, up to three times.
 //
 // If $PAGESPEED_SUMMARY names a file, Pages also writes a short Markdown
 // summary there, even when the run fails. The pagespeed workflow posts it to

@@ -3,6 +3,7 @@ package pagespeed
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMedian(t *testing.T) {
@@ -120,5 +122,51 @@ func TestCheckRuns(t *testing.T) {
 	); err != nil ||
 		string(b) != sample {
 		t.Errorf("Check() did not keep the median run: %v", err)
+	}
+}
+
+// quotaServer answers HTTP 429 to the first fails requests, then the sample.
+func quotaServer(t *testing.T, fails int32) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) <= fails {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error": {"message": "Quota exceeded"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, sample)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+func TestRunWithRetry(t *testing.T) {
+	ctx := context.Background()
+	srv, n := quotaServer(t, 2)
+	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k", QuotaWait: time.Millisecond}
+	if _, _, err := c.runWithRetry(ctx, "https://a.test/", "mobile"); err != nil || n.Load() != 3 {
+		t.Errorf("runWithRetry() error = %v after %d requests, want success after 3", err, n.Load())
+	}
+
+	srv, n = quotaServer(t, 100)
+	c = Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k", QuotaWait: time.Millisecond}
+	_, _, err := c.runWithRetry(ctx, "https://a.test/", "mobile")
+	if !errors.Is(err, ErrQuota) || n.Load() != QuotaRetries+1 {
+		t.Errorf("runWithRetry() error = %v after %d requests, want ErrQuota after %d",
+			err, n.Load(), QuotaRetries+1)
+	}
+
+	// The context ends during the wait after the first quota error.
+	cancelled, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	srv, n = quotaServer(t, 100)
+	c = Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k", QuotaWait: time.Hour}
+	if _, _, err := c.runWithRetry(cancelled, "https://a.test/", "mobile"); !errors.Is(
+		err,
+		context.DeadlineExceeded,
+	) || n.Load() != 1 {
+		t.Errorf("runWithRetry() error = %v after %d requests, want the deadline after 1",
+			err, n.Load())
 	}
 }

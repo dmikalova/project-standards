@@ -52,6 +52,32 @@ type Client struct {
 	// Runs is how many times a check scores each page and strategy. It uses
 	// the median of the runs. Less than 1 means 1.
 	Runs int
+	// QuotaWait is how long a check waits before it runs again after a
+	// quota error, at most QuotaRetries times. 0 means no new try.
+	QuotaWait time.Duration
+}
+
+// ErrQuota marks a run that the API refused with HTTP 429: the queries per
+// minute are used up.
+var ErrQuota = errors.New("quota exceeded")
+
+// QuotaRetries is how many times a run tries again after a quota error.
+const QuotaRetries = 3
+
+// runWithRetry is Run that waits QuotaWait and tries again after a quota
+// error.
+func (c Client) runWithRetry(ctx context.Context, pageURL, strategy string) (Report, []byte, error) {
+	for try := 0; ; try++ {
+		r, raw, err := c.Run(ctx, pageURL, strategy)
+		if !errors.Is(err, ErrQuota) || c.QuotaWait <= 0 || try == QuotaRetries {
+			return r, raw, err
+		}
+		select {
+		case <-ctx.Done():
+			return Report{}, nil, fmt.Errorf("pagespeed: %w", ctx.Err())
+		case <-time.After(c.QuotaWait):
+		}
+	}
 }
 
 // NewClient returns a client for the real API that scores each page and
@@ -62,6 +88,8 @@ func NewClient(key string) Client {
 		BaseURL: APIURL,
 		Key:     key,
 		Runs:    Runs,
+		// The quota counts queries per minute.
+		QuotaWait: time.Minute,
 	}
 }
 
@@ -147,6 +175,9 @@ func (c Client) Run(ctx context.Context, pageURL, strategy string) (Report, []by
 		return Report{}, nil, fmt.Errorf("pagespeed: read response: %w", err)
 	}
 	r, err := Parse(body)
+	if err != nil && resp.StatusCode == http.StatusTooManyRequests {
+		err = fmt.Errorf("%w: %w", ErrQuota, err)
+	}
 	if err != nil {
 		return Report{}, body, fmt.Errorf(
 			"pagespeed: %s %s (HTTP %d): %w",
@@ -332,7 +363,7 @@ func checkPage(
 		var raws [][]byte
 		var runErrs []error
 		for range max(1, c.Runs) {
-			r, raw, err := c.Run(ctx, pageURL, strategy)
+			r, raw, err := c.runWithRetry(ctx, pageURL, strategy)
 			if err != nil {
 				runErrs = append(runErrs, err)
 				continue
