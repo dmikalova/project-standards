@@ -18,6 +18,10 @@
 // result of each run is saved as JSON in the system temporary directory, under
 // pagespeed/.
 //
+// `mage pagespeed:pages <file>` scores every page of a page list file, four
+// pages at a time, then prints a summary table of all the scores. A project
+// that has many sites or page kinds keeps the list in its repo.
+//
 // # Key
 //
 // The API key comes from $PAGESPEED_API_KEY, else from the Secret Manager
@@ -46,4 +50,31 @@ func Check(ctx context.Context, url string) error {
 	}
 	dir := filepath.Join(os.TempDir(), "pagespeed")
 	return ps.Check(ctx, ps.NewClient(key), page, dir, os.Stdout)
+}
+
+// Workers is how many pages Pages checks at a time. Each page makes two API
+// calls of up to about a minute.
+const Workers = 4
+
+// Pages scores every page of a page list file on mobile and desktop, then
+// prints a summary table of all the scores. The file has one page URL or
+// bare host on each line. Blank lines and lines that start with # are
+// skipped. Put the pages that matter in the list: the home page, and also a
+// detail page and a page with a query.
+func Pages(ctx context.Context, file string) error {
+	f, err := os.Open(filepath.Clean(file))
+	if err != nil {
+		return err
+	}
+	pages, err := ps.ReadPages(f)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	key, err := ps.Key(ctx, os.Getenv, ps.ExecCommand)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(os.TempDir(), "pagespeed")
+	return ps.CheckAll(ctx, ps.NewClient(key), pages, dir, Workers, os.Stdout)
 }

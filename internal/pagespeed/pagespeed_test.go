@@ -342,3 +342,76 @@ func TestCheckErrors(t *testing.T) {
 		t.Errorf("Check() error = %v, want one error per strategy", err)
 	}
 }
+
+func TestReportNameQuery(t *testing.T) {
+	got := ReportName("https://gallery.keyforge.cards/?q=house%3Adis+power", "desktop")
+	want := "gallery.keyforge.cards_q_house%3Adis_power-desktop.json"
+	if got != want {
+		t.Errorf("ReportName() = %q, want %q", got, want)
+	}
+}
+
+func TestCheckAll(t *testing.T) {
+	srv, _ := server(t, http.StatusOK, sample)
+	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k"}
+	pages := []string{"https://a.test/", "https://b.test/card/1", "https://c.test/?q=x"}
+	var out bytes.Buffer
+	if err := CheckAll(context.Background(), c, pages, t.TempDir(), 8, &out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	a := strings.Index(text, "a.test-mobile.json")
+	b := strings.Index(text, "b.test_card_1-mobile.json")
+	cc := strings.Index(text, "c.test_q_x-mobile.json")
+	if a < 0 || b < a || cc < b {
+		t.Errorf("CheckAll() output is not in page order:\n%s", text)
+	}
+	// The sample has no best-practices score, so that column is -1. The
+	// reports name the final URL of the sample.
+	if !strings.Contains(text, "87   100    -1   90  desktop https://learn.keyforge.cards/") ||
+		!strings.Contains(text, "87   100    -1   90  lowest") {
+		t.Errorf("CheckAll() summary is wrong:\n%s", text)
+	}
+}
+
+func TestCheckAllErrors(t *testing.T) {
+	bad, _ := server(t, http.StatusTooManyRequests, `{"error": {"message": "Quota exceeded"}}`)
+	c := Client{HTTP: bad.Client(), BaseURL: bad.URL, Key: "k"}
+	var out bytes.Buffer
+	err := CheckAll(context.Background(), c, []string{"https://x.test/", "https://y.test/"},
+		t.TempDir(), 0, &out)
+	if err == nil || strings.Count(err.Error(), "Quota exceeded") != 2*len(Strategies) {
+		t.Errorf("CheckAll() error = %v, want one error per page and strategy", err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("https://y.test/\n  error:")) {
+		t.Errorf("CheckAll() output misses the error of the second page:\n%s", out.String())
+	}
+	if bytes.Contains(out.Bytes(), []byte("lowest")) {
+		t.Errorf("CheckAll() summary has a lowest row with no reports:\n%s", out.String())
+	}
+}
+
+func TestReadPages(t *testing.T) {
+	got, err := ReadPages(strings.NewReader(
+		"# the sites\nkeyforge.cards\n\n  https://decks.keyforge.cards/d/x  \n",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://keyforge.cards/", "https://decks.keyforge.cards/d/x"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("ReadPages() = %q, want %q", got, want)
+	}
+	for _, in := range []string{"", "# only a comment\n", "http://%zz\n"} {
+		if _, err := ReadPages(strings.NewReader(in)); err == nil {
+			t.Errorf("ReadPages(%q) error = nil", in)
+		}
+	}
+	if _, err := ReadPages(errReader{}); err == nil {
+		t.Error("ReadPages() error = nil when the read fails")
+	}
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }

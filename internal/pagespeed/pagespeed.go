@@ -4,6 +4,7 @@
 package pagespeed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"text/tabwriter"
 	"time"
 )
 
@@ -278,8 +281,13 @@ func ReportName(pageURL, strategy string) string {
 	name := pageURL
 	if err == nil {
 		name = u.Host + strings.TrimSuffix(u.Path, "/")
+		if u.RawQuery != "" {
+			name += "?" + u.RawQuery
+		}
 	}
-	name = strings.NewReplacer("/", "_", ":", "_", "?", "_", "&", "_", "=", "_").Replace(name)
+	name = strings.NewReplacer(
+		"/", "_", ":", "_", "?", "_", "&", "_", "=", "_", "+", "_",
+	).Replace(name)
 	return name + "-" + strategy + ".json"
 }
 
@@ -287,9 +295,21 @@ func ReportName(pageURL, strategy string) string {
 // writes the formatted reports to out. It runs every strategy even after one
 // fails, then returns the errors together.
 func Check(ctx context.Context, c Client, pageURL, dir string, out io.Writer) error {
+	_, err := checkPage(ctx, c, pageURL, dir, out)
+	return err
+}
+
+// checkPage is Check that also returns the reports that it got.
+func checkPage(
+	ctx context.Context,
+	c Client,
+	pageURL, dir string,
+	out io.Writer,
+) ([]Report, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("pagespeed: %w", err)
+		return nil, fmt.Errorf("pagespeed: %w", err)
 	}
+	var reports []Report
 	var errs []error
 	for _, strategy := range Strategies {
 		r, raw, err := c.Run(ctx, pageURL, strategy)
@@ -302,7 +322,122 @@ func Check(ctx context.Context, c Client, pageURL, dir string, out io.Writer) er
 			errs = append(errs, fmt.Errorf("pagespeed: %w", err))
 			continue
 		}
+		reports = append(reports, r)
 		_, _ = fmt.Fprintf(out, "%s  full report: %s\n\n", Format(r), path)
 	}
+	return reports, errors.Join(errs...)
+}
+
+// CheckAll runs Check on each page, at most workers pages at a time. It
+// writes the output of each page in the order of pages, then a summary table
+// with one row for each page and strategy. It checks every page even after
+// one fails, then returns the errors together.
+func CheckAll(
+	ctx context.Context,
+	c Client,
+	pages []string,
+	dir string,
+	workers int,
+	out io.Writer,
+) error {
+	workers = max(1, min(workers, len(pages)))
+	type result struct {
+		text    bytes.Buffer
+		reports []Report
+		err     error
+	}
+	results := make([]result, len(pages))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for i := range next {
+				r := &results[i]
+				r.reports, r.err = checkPage(ctx, c, pages[i], dir, &r.text)
+				if r.err != nil {
+					_, _ = fmt.Fprintf(&r.text, "%s\n  error: %v\n\n", pages[i], r.err)
+				}
+			}
+		})
+	}
+	for i := range pages {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+
+	var all []Report
+	var errs []error
+	for i := range results {
+		r := &results[i]
+		_, _ = out.Write(r.text.Bytes())
+		all = append(all, r.reports...)
+		errs = append(errs, r.err)
+	}
+	_, _ = io.WriteString(out, Summary(all))
 	return errors.Join(errs...)
+}
+
+// Summary writes the scores of many reports as a table: one row for each
+// report, one column for each category, then the lowest score of each
+// column. A missing score shows as -1.
+func Summary(reports []Report) string {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', tabwriter.AlignRight)
+	_, _ = fmt.Fprintln(w, "perf\ta11y\tbest\tseo\t\tpage")
+	lowest := make([]int, len(Categories))
+	for i := range lowest {
+		lowest[i] = 100
+	}
+	for _, r := range reports {
+		for i, id := range Categories {
+			s := scoreOf(r, id)
+			lowest[i] = min(lowest[i], s)
+			_, _ = fmt.Fprintf(w, "%d\t", s)
+		}
+		_, _ = fmt.Fprintf(w, "\t%s %s\n", r.Strategy, r.URL)
+	}
+	if len(reports) > 0 {
+		for _, s := range lowest {
+			_, _ = fmt.Fprintf(w, "%d\t", s)
+		}
+		_, _ = fmt.Fprintln(w, "\tlowest")
+	}
+	_ = w.Flush()
+	return "\n" + b.String()
+}
+
+// scoreOf returns a report's score in category id, or -1 if it has none.
+func scoreOf(r Report, id string) int {
+	for _, s := range r.Scores {
+		if s.ID == id {
+			return s.Score
+		}
+	}
+	return -1
+}
+
+// ReadPages reads a page list: one page URL or bare host on each line. It
+// skips blank lines and lines that start with #, and normalizes each URL.
+func ReadPages(r io.Reader) ([]string, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("pagespeed: %w", err)
+	}
+	var pages []string
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		page, err := NormalizeURL(line)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, page)
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("pagespeed: the page list is empty")
+	}
+	return pages, nil
 }
