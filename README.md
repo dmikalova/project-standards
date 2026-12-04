@@ -91,10 +91,12 @@ Lighthouse result as JSON in `$TMPDIR/pagespeed/`. The API key comes from
 `$PAGESPEED_API_KEY`, or from the `pagespeed` secret in Secret Manager through
 `gcloud`. The infrastructure stack `gcp/infra/baseline` makes the key.
 
-`mage pagespeed:pages <file>` scores each page of a page list. The list can
-set minimum scores, such as `min performance 90`. Put `noindex` after the URL
-of a page that is noindex on purpose, so the SEO minimum does not apply to it.
-A score below the minimum fails the run.
+`mage pagespeed:pages <file>` scores each page of a page list. Each page is
+expected to pass every audit: a performance audit at 90 or more, any other
+audit at 100. A failing audit fails the run, unless an ignore line of the list
+matches it, such as
+`ignore is-crawlable https://gallery.keyforge.cards/?q=* # search pages are noindex`.
+The package documentation has the full rules.
 
 To score the pages each week and post a summary to Discord #maintenance, call
 the `pagespeed.yaml` workflow. It runs `mage pagespeed` by default:

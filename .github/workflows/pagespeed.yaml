@@ -2,9 +2,9 @@
 #
 # Runs the project's mage PageSpeed target (by default `mage pagespeed`, which
 # calls the pagespeed package's Pages with the project's page list), then posts
-# a short summary to Discord #maintenance: the scores below the minimum of the
-# page list, the errors, and one row of scores for each page. The job fails
-# when a score is below the minimum or a page fails.
+# a short summary to Discord #maintenance: the failing audits that the page
+# list does not ignore, the count of ignored audits, the errors, and one row of
+# scores for each page. The job fails when an audit or a page fails.
 #
 # The job federates as the deploy SA, which reads the PageSpeed API key
 # (Secret Manager pagespeed) and the Discord webhook (Secret Manager discord).
@@ -117,6 +117,6 @@ jobs:
           STATUS: ${{ steps.score.outputs.status }}
         run: |
           if [ "$STATUS" != 0 ]; then
-            echo "::error::A page failed or scored below the minimum. See the Score step."
+            echo "::error::A page or an audit failed. See the Score step."
             exit 1
           fi

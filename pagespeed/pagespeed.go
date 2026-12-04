@@ -25,14 +25,25 @@
 // # Page list
 //
 // The page list has one page URL or bare host on each line. Blank lines and
-// lines that start with # are skipped. A line such as
+// lines that start with # are skipped.
 //
-//	min performance 90
+// Each page is expected to pass every audit. A failing audit fails the run,
+// unless an ignore line matches it:
 //
-// sets the minimum score of a category (performance, accessibility,
-// best-practices or seo). A score below the minimum fails the run. Put
-// "noindex" after the URL of a page that is noindex on purpose, such as a
-// search page: the SEO minimum does not apply to it.
+//	ignore is-crawlable https://gallery.keyforge.cards/?q=* # search pages are noindex
+//	ignore performance chains.keyforge.cards/d/* # big puzzle image
+//
+// The first word after ignore is an audit ID, or a category ID (performance,
+// accessibility, best-practices or seo) for each audit of the category. Then
+// comes an optional URL pattern, where * matches any text; without it, the
+// line applies to every page. The reason after # is required. Prefer an audit
+// ID to a category, so a new failure in the category still shows.
+//
+// An audit of accessibility, best practices or SEO fails below 100. A
+// performance audit fails below 90, the score that Lighthouse shows as green:
+// the metric audits, such as largest-contentful-paint, have continuous scores
+// that move from run to run, and 90 keeps the run from failing on noise. A
+// performance score below 100 with no audit below 90 does not fail the run.
 //
 // If $PAGESPEED_SUMMARY names a file, Pages also writes a short Markdown
 // summary there, even when the run fails. The pagespeed workflow posts it to
@@ -74,7 +85,7 @@ func Check(ctx context.Context, url string) error {
 const Workers = 4
 
 // Pages scores every page of a page list file on mobile and desktop, then
-// prints a summary table of all the scores and the scores below the minimum.
+// prints a summary table of all the scores and the failing audits.
 // See the package documentation for the file format. Put the pages that
 // matter in the list: the home page, and also a detail page and a page with a
 // query.

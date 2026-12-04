@@ -354,22 +354,25 @@ func TestReportNameQuery(t *testing.T) {
 func TestCheckAll(t *testing.T) {
 	srv, _ := server(t, http.StatusOK, sample)
 	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k"}
-	list := List{Pages: []Page{
-		{URL: "https://a.test/"},
-		{URL: "https://b.test/card/1"},
-		{URL: "https://c.test/?q=x", NoIndex: true},
-	}}
+	// The sample fails two performance audits and the canonical audit; the
+	// list ignores them all.
+	list, err := ReadList(strings.NewReader("a.test\nb.test/card/1\nc.test/?q=x\n" +
+		"ignore performance # slow test server\nignore canonical *.test/* # no canonical\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 8, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Reports) != 3*len(Strategies) || res.Regressions != nil || res.Failed != nil {
-		t.Errorf("CheckAll() = %+v, want only reports", res)
+	if len(res.Reports) != 3*len(Strategies) || res.Failing != nil || res.Failed != nil ||
+		res.Ignored != 3*3*len(Strategies) {
+		t.Errorf("CheckAll() = %+v, want only reports and 18 ignored audits", res)
 	}
 	text := out.String()
-	if strings.Contains(text, "Below the minimum") {
-		t.Errorf("CheckAll() lists scores below the minimum, but the list has none:\n%s", text)
+	if !strings.Contains(text, "\nIgnored by the page list: 18\n") || strings.Contains(text, "Failing:") {
+		t.Errorf("CheckAll() lists failing audits, but the list ignores them:\n%s", text)
 	}
 	a := strings.Index(text, "a.test-mobile.json")
 	b := strings.Index(text, "b.test_card_1-mobile.json")
@@ -389,7 +392,7 @@ func TestCheckAllErrors(t *testing.T) {
 	bad, _ := server(t, http.StatusTooManyRequests, `{"error": {"message": "Quota exceeded"}}`)
 	c := Client{HTTP: bad.Client(), BaseURL: bad.URL, Key: "k"}
 	var out bytes.Buffer
-	list := List{Pages: []Page{{URL: "https://x.test/"}, {URL: "https://y.test/"}}}
+	list := List{Pages: []string{"https://x.test/", "https://y.test/"}}
 	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 0, &out)
 	if err == nil || strings.Count(err.Error(), "Quota exceeded") != 2*len(Strategies) {
 		t.Errorf("CheckAll() error = %v, want one error per page and strategy", err)

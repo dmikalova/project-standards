@@ -6,54 +6,75 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 )
 
-// Page is one page of a page list.
-type Page struct {
-	// URL is the normalized page URL.
-	URL string
-	// NoIndex marks a page that is noindex on purpose, such as a search
-	// page. The SEO minimum does not apply to it.
-	NoIndex bool
-}
-
-// List is a page list: the pages to score and the minimum scores.
+// List is a page list: the pages to score and the failing audits to ignore.
 type List struct {
-	Pages []Page
-	// Min is the lowest good score of each category ID. A category with no
-	// minimum is not checked.
-	Min map[string]int
+	// Pages are the normalized page URLs.
+	Pages []string
+	// Ignores are the failing audits that do not fail the run.
+	Ignores []Ignore
 }
 
-// NoIndexMarker follows the URL of a page that is noindex on purpose.
-const NoIndexMarker = "noindex"
+// Ignore is an ignore line of a page list: an audit or a whole category that
+// may fail on the pages that match a URL pattern.
+type Ignore struct {
+	// ID is an audit ID, such as is-crawlable, or a category ID, such as seo.
+	ID string
+	// Pattern is the URL pattern. A * matches any text, also an empty text.
+	Pattern string
+	// Reason says why the audit may fail.
+	Reason string
+	match  *regexp.Regexp
+}
+
+// Matches reports whether the ignore applies to an audit of a page.
+func (g Ignore) Matches(page string, a Audit) bool {
+	return (g.ID == a.ID || g.ID == a.Category) && g.match.MatchString(page)
+}
+
+// PerformancePass is the lowest passing score of a performance audit. A
+// metric such as Largest Contentful Paint has a continuous score that moves
+// from run to run, so a performance audit fails only below 90, the score that
+// Lighthouse shows as green. An audit of another category fails below 100.
+const PerformancePass = 90
 
 // ReadList reads a page list. It skips blank lines and lines that start with
-// #. A line "min <category> <score>" sets the minimum score of a category,
-// such as "min performance 90". Each other line is a page URL or a bare host,
-// optionally followed by "noindex".
+// #. A line
+//
+//	ignore <audit or category> [<url pattern>] # <reason>
+//
+// lets an audit, or each audit of a category, fail on the pages that match
+// the pattern. A * in the pattern matches any text. Without a pattern the
+// line applies to every page. The reason is required. Each other line is a
+// page URL or a bare host.
 func ReadList(r io.Reader) (List, error) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return List{}, fmt.Errorf("pagespeed: %w", err)
 	}
-	list := List{Min: map[string]int{}}
+	var list List
 	for line := range strings.Lines(string(raw)) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
 			continue
 		}
-		if fields[0] == "min" {
-			if err := list.addMin(fields[1:]); err != nil {
+		if fields[0] == "ignore" {
+			g, err := readIgnore(line)
+			if err != nil {
 				return List{}, fmt.Errorf("pagespeed: %q: %w", strings.TrimSpace(line), err)
 			}
+			list.Ignores = append(list.Ignores, g)
 			continue
 		}
-		page, err := readPage(fields)
+		if len(fields) > 1 {
+			return List{}, fmt.Errorf("pagespeed: %q: want one URL on a line", strings.TrimSpace(line))
+		}
+		page, err := NormalizeURL(fields[0])
 		if err != nil {
 			return List{}, err
 		}
@@ -65,74 +86,81 @@ func ReadList(r io.Reader) (List, error) {
 	return list, nil
 }
 
-// addMin reads the fields after "min": a category ID and a score.
-func (l List) addMin(fields []string) error {
-	if len(fields) != 2 || !slices.Contains(Categories, fields[0]) {
-		return fmt.Errorf("want min <%s> <score>", strings.Join(Categories, "|"))
+// readIgnore reads an ignore line.
+func readIgnore(line string) (Ignore, error) {
+	rule, reason, _ := strings.Cut(line, " #")
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return Ignore{}, errors.New("give a reason after #")
 	}
-	score, err := strconv.Atoi(fields[1])
-	if err != nil || score < 0 || score > 100 {
-		return errors.New("the score is not a number from 0 to 100")
+	fields := strings.Fields(rule)
+	if len(fields) < 2 || len(fields) > 3 {
+		return Ignore{}, errors.New("want ignore <audit or category> [<url pattern>] # <reason>")
 	}
-	l.Min[fields[0]] = score
-	return nil
-}
-
-// readPage reads the fields of a page line: a URL and the markers.
-func readPage(fields []string) (Page, error) {
-	u, err := NormalizeURL(fields[0])
-	if err != nil {
-		return Page{}, err
-	}
-	page := Page{URL: u}
-	for _, f := range fields[1:] {
-		if f != NoIndexMarker {
-			return Page{}, fmt.Errorf("pagespeed: %s: unknown marker %q", u, f)
+	g := Ignore{ID: fields[1], Pattern: "*", Reason: reason}
+	if len(fields) == 3 {
+		g.Pattern = fields[2]
+		if !strings.Contains(g.Pattern, "://") {
+			g.Pattern = "https://" + g.Pattern
 		}
-		page.NoIndex = true
+		// A bare host matches its home page, as a bare host page line does.
+		if !strings.Contains(ShortURL(g.Pattern), "/") {
+			g.Pattern += "/"
+		}
 	}
-	return page, nil
+	parts := strings.Split(g.Pattern, "*")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	g.match = regexp.MustCompile("^" + strings.Join(parts, ".*") + "$")
+	return g, nil
 }
 
-// Regression is a score below the minimum.
-type Regression struct {
+// Finding is a failing audit of one run.
+type Finding struct {
 	Page     string
 	Strategy string
-	Category string
-	// Score is the score, or -1 when the run has no score in the category.
-	Score int
-	Min   int
+	Audit    Audit
 }
 
-// String is the regression on one line, such as
-// "mobile gallery.keyforge.cards/: performance 84 < 90".
-func (g Regression) String() string {
-	return fmt.Sprintf("%s %s: %s %d < %d",
-		g.Strategy, ShortURL(g.Page), g.Category, g.Score, g.Min)
+// String is the finding on one line, such as
+// "mobile decks.keyforge.cards/: performance/largest-contentful-paint 62 (3.1 s)".
+func (f Finding) String() string {
+	s := fmt.Sprintf("%s %s: %s/%s %d",
+		f.Strategy, ShortURL(f.Page), f.Audit.Category, f.Audit.ID, f.Audit.Score)
+	if f.Audit.Display != "" {
+		s += " (" + f.Audit.Display + ")"
+	}
+	return s
 }
 
-// Check returns the scores of a page's reports that are below the minimum.
-// The SEO minimum does not apply to a noindex page.
-func (l List) Check(p Page, reports []Report) []Regression {
-	var out []Regression
+// Fails reports whether an audit fails: a performance audit below
+// PerformancePass, any other audit below 100.
+func Fails(a Audit) bool {
+	if a.Category == "performance" {
+		return a.Score < PerformancePass
+	}
+	return a.Score < 100
+}
+
+// Check returns the failing audits of a page's reports that no ignore line
+// matches, and how many failing audits the ignore lines match.
+func (l List) Check(page string, reports []Report) ([]Finding, int) {
+	var out []Finding
+	ignored := 0
 	for _, r := range reports {
-		for _, id := range Categories {
-			minimum, ok := l.Min[id]
-			if !ok || (id == "seo" && p.NoIndex) {
+		for _, a := range r.Failing {
+			if !Fails(a) {
 				continue
 			}
-			if s := scoreOf(r, id); s < minimum {
-				out = append(out, Regression{
-					Page:     p.URL,
-					Strategy: r.Strategy,
-					Category: id,
-					Score:    s,
-					Min:      minimum,
-				})
+			if slices.ContainsFunc(l.Ignores, func(g Ignore) bool { return g.Matches(page, a) }) {
+				ignored++
+				continue
 			}
+			out = append(out, Finding{Page: page, Strategy: r.Strategy, Audit: a})
 		}
 	}
-	return out
+	return out, ignored
 }
 
 // ShortURL is a page URL without the scheme, for tables and messages.
@@ -154,21 +182,20 @@ type pageRow struct {
 }
 
 // Markdown writes a result as a short Markdown message for a chat post: the
-// scores below the minimum and the errors first, then a table with one row
-// for each page. The table has the mobile and the desktop performance, and
-// the lowest score of the two runs in each other category. A missing score
-// shows as -1.
+// failing audits, the number of ignored audits and the errors first, then a
+// table with one row for each page. The failing audits are grouped by page
+// and audit. The table has the mobile and the desktop performance, and the
+// lowest score of the two runs in each other category. A missing score shows
+// as -1.
 func Markdown(res Result) string {
 	var b strings.Builder
-	if len(res.Regressions) == 0 && len(res.Failed) == 0 {
-		b.WriteString("Each page meets the minimum scores.\n")
+	if len(res.Failing) > 0 {
+		fmt.Fprintf(&b, "**Failing (%d)**\n", len(res.Failing))
+		writeFailing(&b, res.Failing)
+	} else {
+		b.WriteString("No audit fails. ")
 	}
-	if len(res.Regressions) > 0 {
-		b.WriteString("**Below the minimum**\n")
-		for _, g := range res.Regressions {
-			b.WriteString("- " + g.String() + "\n")
-		}
-	}
+	fmt.Fprintf(&b, "Ignored by the page list: %d.\n", res.Ignored)
 	if len(res.Failed) > 0 {
 		b.WriteString("**Errors**\n")
 		for _, f := range res.Failed {
@@ -178,8 +205,46 @@ func Markdown(res Result) string {
 	if len(res.Reports) == 0 {
 		return b.String()
 	}
+	b.WriteString("```\n")
+	t := tabwriter.NewWriter(&b, 0, 0, 1, ' ', tabwriter.AlignRight)
+	_, _ = fmt.Fprintln(t, "mob\tdesk\ta11y\tbest\tseo\t\tpage")
+	for _, w := range pageRows(res.Reports) {
+		_, _ = fmt.Fprintf(t, "%d\t%d\t%d\t%d\t%d\t\t%s\n",
+			w.mobile, w.desktop, w.other[0], w.other[1], w.other[2], ShortURL(w.url))
+	}
+	_ = t.Flush()
+	b.WriteString("```\n")
+	return b.String()
+}
+
+// writeFailing writes one line for each page and audit, with the score of
+// each strategy, such as
+// "- decks.keyforge.cards/ performance/largest-contentful-paint: mobile 62 (3.1 s)".
+func writeFailing(b *strings.Builder, failing []Finding) {
+	type key struct{ page, category, id string }
+	var order []key
+	runs := map[key][]string{}
+	for _, f := range failing {
+		k := key{f.Page, f.Audit.Category, f.Audit.ID}
+		if _, ok := runs[k]; !ok {
+			order = append(order, k)
+		}
+		run := fmt.Sprintf("%s %d", f.Strategy, f.Audit.Score)
+		if f.Audit.Display != "" {
+			run += " (" + f.Audit.Display + ")"
+		}
+		runs[k] = append(runs[k], run)
+	}
+	for _, k := range order {
+		fmt.Fprintf(b, "- %s %s/%s: %s\n",
+			ShortURL(k.page), k.category, k.id, strings.Join(runs[k], ", "))
+	}
+}
+
+// pageRows groups reports into one table row for each page, in report order.
+func pageRows(reports []Report) []*pageRow {
 	var rows []*pageRow
-	for _, r := range res.Reports {
+	for _, r := range reports {
 		i := slices.IndexFunc(rows, func(w *pageRow) bool { return w.url == r.URL })
 		if i < 0 {
 			rows = append(rows, &pageRow{url: r.URL, mobile: -1, desktop: -1,
@@ -196,16 +261,7 @@ func Markdown(res Result) string {
 			w.other[j] = min(w.other[j], scoreOf(r, id))
 		}
 	}
-	b.WriteString("```\n")
-	t := tabwriter.NewWriter(&b, 0, 0, 1, ' ', tabwriter.AlignRight)
-	_, _ = fmt.Fprintln(t, "mob\tdesk\ta11y\tbest\tseo\t\tpage")
-	for _, w := range rows {
-		_, _ = fmt.Fprintf(t, "%d\t%d\t%d\t%d\t%d\t\t%s\n",
-			w.mobile, w.desktop, w.other[0], w.other[1], w.other[2], ShortURL(w.url))
-	}
-	_ = t.Flush()
-	b.WriteString("```\n")
-	return b.String()
+	return rows
 }
 
 // SummaryEnv names the file that WriteMarkdown writes, such as a file that a

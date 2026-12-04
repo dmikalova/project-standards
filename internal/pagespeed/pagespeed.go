@@ -332,17 +332,19 @@ func checkPage(
 type Result struct {
 	// Reports are the reports that CheckAll got, in page order.
 	Reports []Report
-	// Regressions are the scores below the minimum of the page list.
-	Regressions []Regression
+	// Failing are the failing audits that the page list does not ignore.
+	Failing []Finding
+	// Ignored is the number of failing audits that the page list ignores.
+	Ignored int
 	// Failed holds one "page: error" line for each page that had an error.
 	Failed []string
 }
 
 // CheckAll runs Check on each page of the list, at most workers pages at a
 // time. It writes the output of each page in the order of the list, then a
-// summary table with one row for each page and strategy, then the scores
-// below the minimum. It checks every page even after one fails. It returns an
-// error when a page fails or a score is below the minimum of the list.
+// summary table with one row for each page and strategy, then the failing
+// audits that the list does not ignore. It checks every page even after one
+// fails. It returns an error when a page fails or an audit fails.
 func CheckAll(
 	ctx context.Context,
 	c Client,
@@ -365,9 +367,9 @@ func CheckAll(
 		wg.Go(func() {
 			for i := range next {
 				r := &results[i]
-				r.reports, r.err = checkPage(ctx, c, pages[i].URL, dir, &r.text)
+				r.reports, r.err = checkPage(ctx, c, pages[i], dir, &r.text)
 				if r.err != nil {
-					_, _ = fmt.Fprintf(&r.text, "%s\n  error: %v\n\n", pages[i].URL, r.err)
+					_, _ = fmt.Fprintf(&r.text, "%s\n  error: %v\n\n", pages[i], r.err)
 				}
 			}
 		})
@@ -384,22 +386,22 @@ func CheckAll(
 		r := &results[i]
 		_, _ = out.Write(r.text.Bytes())
 		res.Reports = append(res.Reports, r.reports...)
-		res.Regressions = append(res.Regressions, list.Check(pages[i], r.reports)...)
+		failing, ignored := list.Check(pages[i], r.reports)
+		res.Failing = append(res.Failing, failing...)
+		res.Ignored += ignored
 		if r.err != nil {
 			errs = append(errs, r.err)
-			res.Failed = append(res.Failed, ShortURL(pages[i].URL)+": "+r.err.Error())
+			res.Failed = append(res.Failed, ShortURL(pages[i])+": "+r.err.Error())
 		}
 	}
 	_, _ = io.WriteString(out, Summary(res.Reports))
-	if len(res.Regressions) > 0 {
-		_, _ = io.WriteString(out, "\nBelow the minimum:\n")
-		for _, g := range res.Regressions {
-			_, _ = io.WriteString(out, "  "+g.String()+"\n")
+	_, _ = fmt.Fprintf(out, "\nIgnored by the page list: %d\n", res.Ignored)
+	if len(res.Failing) > 0 {
+		_, _ = io.WriteString(out, "Failing:\n")
+		for _, f := range res.Failing {
+			_, _ = io.WriteString(out, "  "+f.String()+"\n")
 		}
-		errs = append(errs, fmt.Errorf(
-			"pagespeed: %d scores are below the minimum",
-			len(res.Regressions),
-		))
+		errs = append(errs, fmt.Errorf("pagespeed: %d audits fail", len(res.Failing)))
 	}
 	return res, errors.Join(errs...)
 }

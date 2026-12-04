@@ -13,27 +13,26 @@ import (
 func TestReadList(t *testing.T) {
 	got, err := ReadList(strings.NewReader(
 		"# the sites\nkeyforge.cards\n\n  https://decks.keyforge.cards/d/x  \n" +
-			"min performance 90\nmin seo 100\n" +
-			"https://gallery.keyforge.cards/?q=x noindex\n",
+			"ignore is-crawlable gallery.keyforge.cards/?q=* # search pages are noindex\n" +
+			"ignore performance   #  slow everywhere \n",
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Page{
-		{URL: "https://keyforge.cards/"},
-		{URL: "https://decks.keyforge.cards/d/x"},
-		{URL: "https://gallery.keyforge.cards/?q=x", NoIndex: true},
+	want := []string{"https://keyforge.cards/", "https://decks.keyforge.cards/d/x"}
+	if strings.Join(got.Pages, " ") != strings.Join(want, " ") {
+		t.Errorf("ReadList() pages = %q, want %q", got.Pages, want)
 	}
-	if len(got.Pages) != len(want) {
-		t.Fatalf("ReadList() pages = %+v, want %+v", got.Pages, want)
+	if len(got.Ignores) != 2 {
+		t.Fatalf("ReadList() ignores = %+v", got.Ignores)
 	}
-	for i, p := range want {
-		if got.Pages[i] != p {
-			t.Errorf("ReadList() page %d = %+v, want %+v", i, got.Pages[i], p)
-		}
+	g := got.Ignores[0]
+	if g.ID != "is-crawlable" || g.Pattern != "https://gallery.keyforge.cards/?q=*" ||
+		g.Reason != "search pages are noindex" {
+		t.Errorf("ReadList() ignore 0 = %+v", g)
 	}
-	if len(got.Min) != 2 || got.Min["performance"] != 90 || got.Min["seo"] != 100 {
-		t.Errorf("ReadList() Min = %v", got.Min)
+	if g := got.Ignores[1]; g.ID != "performance" || g.Pattern != "*" || g.Reason != "slow everywhere" {
+		t.Errorf("ReadList() ignore 1 = %+v", g)
 	}
 }
 
@@ -42,12 +41,11 @@ func TestReadListErrors(t *testing.T) {
 		"",
 		"# only a comment\n",
 		"http://%zz\n",
-		"a.test nofollow\n",
-		"a.test\nmin speed 90\n",
-		"a.test\nmin performance\n",
-		"a.test\nmin performance x\n",
-		"a.test\nmin performance 101\n",
-		"a.test\nmin performance -1\n",
+		"a.test noindex\n",
+		"a.test\nignore is-crawlable\n",
+		"a.test\nignore is-crawlable #\n",
+		"a.test\nignore # reason\n",
+		"a.test\nignore is-crawlable a.test b.test # reason\n",
 	} {
 		if _, err := ReadList(strings.NewReader(in)); err == nil {
 			t.Errorf("ReadList(%q) error = nil", in)
@@ -55,6 +53,118 @@ func TestReadListErrors(t *testing.T) {
 	}
 	if _, err := ReadList(errReader{}); err == nil {
 		t.Error("ReadList() error = nil when the read fails")
+	}
+}
+
+func TestIgnoreMatches(t *testing.T) {
+	list, err := ReadList(strings.NewReader("a.test\n" +
+		"ignore is-crawlable https://a.test/?q=* # search\n" +
+		"ignore seo b.test # all SEO of b\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crawl := Audit{Category: "seo", ID: "is-crawlable"}
+	canonical := Audit{Category: "seo", ID: "canonical"}
+	for _, c := range []struct {
+		page  string
+		audit Audit
+		want  bool
+	}{
+		{"https://a.test/?q=x", crawl, true},
+		{"https://a.test/?q=", crawl, true},
+		{"https://a.test/", crawl, false},
+		{"https://a.test/?q=x", canonical, false},
+		{"https://a.test/xq=x", crawl, false}, // ? and . are not wildcards
+		{"https://b.test/", canonical, true},
+		{"https://b.test/x", canonical, false},
+	} {
+		got := false
+		for _, g := range list.Ignores {
+			got = got || g.Matches(c.page, c.audit)
+		}
+		if got != c.want {
+			t.Errorf("ignored(%s, %s) = %v, want %v", c.page, c.audit.ID, got, c.want)
+		}
+	}
+}
+
+func TestFails(t *testing.T) {
+	for _, c := range []struct {
+		audit Audit
+		want  bool
+	}{
+		{Audit{Category: "performance", Score: 89}, true},
+		{Audit{Category: "performance", Score: 90}, false},
+		{Audit{Category: "seo", Score: 99}, true},
+		{Audit{Category: "seo", Score: 100}, false},
+	} {
+		if got := Fails(c.audit); got != c.want {
+			t.Errorf("Fails(%+v) = %v, want %v", c.audit, got, c.want)
+		}
+	}
+}
+
+func TestListCheck(t *testing.T) {
+	list, err := ReadList(strings.NewReader("a.test\nignore canonical # no canonical\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := []Report{
+		{Strategy: "mobile", Failing: []Audit{
+			{Category: "performance", ID: "lcp", Score: 62, Display: "3.1 s"},
+			{Category: "performance", ID: "cls", Score: 95},
+			{Category: "seo", ID: "canonical", Score: 0},
+		}},
+		{Strategy: "desktop", Failing: []Audit{
+			{Category: "accessibility", ID: "contrast", Score: 0},
+		}},
+	}
+	failing, ignored := list.Check("https://a.test/", reports)
+	var got []string
+	for _, f := range failing {
+		got = append(got, f.String())
+	}
+	want := []string{
+		"mobile a.test/: performance/lcp 62 (3.1 s)",
+		"desktop a.test/: accessibility/contrast 0",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") || ignored != 1 {
+		t.Errorf("Check() = %q, %d; want %q, 1", got, ignored, want)
+	}
+}
+
+func TestCheckAllFailing(t *testing.T) {
+	srv, _ := server(t, http.StatusOK, sample)
+	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k"}
+	list, err := ReadList(strings.NewReader("a.test\nc.test/?q=x\n" +
+		"ignore canonical c.test/?q=* # search pages\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 2, &out)
+	// The sample fails lcp, cls and canonical on each run. The search page
+	// ignores canonical.
+	if err == nil || !strings.Contains(err.Error(), "10 audits fail") {
+		t.Errorf("CheckAll() error = %v, want 10 failing audits", err)
+	}
+	if len(res.Failing) != 10 || res.Ignored != 2 {
+		t.Errorf("CheckAll() Failing = %v, Ignored = %d", res.Failing, res.Ignored)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("\nIgnored by the page list: 2\nFailing:\n"+
+		"  mobile a.test/: performance/cls 20\n")) {
+		t.Errorf("CheckAll() output misses the failing audits:\n%s", out.String())
+	}
+}
+
+func TestShortURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://a.test/x?q=1": "a.test/x?q=1",
+		"a.test":               "a.test",
+	} {
+		if got := ShortURL(in); got != want {
+			t.Errorf("ShortURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -70,91 +180,33 @@ func report(url, strategy string, scores ...int) Report {
 	return r
 }
 
-func TestListCheck(t *testing.T) {
-	l := List{Min: map[string]int{"performance": 90, "best-practices": 100, "seo": 100}}
-	reports := []Report{
-		report("https://a.test/", "mobile", 89, 50, -1, 69),
-		report("https://a.test/", "desktop", 90, 50, 100, 100),
-	}
-	var got []string
-	for _, g := range l.Check(Page{URL: "https://a.test/"}, reports) {
-		got = append(got, g.String())
-	}
-	want := []string{
-		"mobile a.test/: performance 89 < 90",
-		"mobile a.test/: best-practices -1 < 100",
-		"mobile a.test/: seo 69 < 100",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("Check() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	noindex := l.Check(Page{URL: "https://a.test/", NoIndex: true}, reports)
-	if len(noindex) != 2 {
-		t.Errorf("Check() of a noindex page = %v, want no SEO regression", noindex)
-	}
-	if got := (List{}).Check(Page{URL: "https://a.test/"}, reports); got != nil {
-		t.Errorf("Check() with no minimum = %v, want nil", got)
-	}
-}
-
-func TestCheckAllBelowMin(t *testing.T) {
-	srv, _ := server(t, http.StatusOK, sample)
-	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k"}
-	list := List{
-		Pages: []Page{{URL: "https://a.test/"}, {URL: "https://c.test/?q=x", NoIndex: true}},
-		Min:   map[string]int{"performance": 90, "seo": 100},
-	}
-	var out bytes.Buffer
-	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 2, &out)
-	// The sample scores performance 87 and SEO 90. The noindex page skips SEO.
-	if err == nil || !strings.Contains(err.Error(), "6 scores are below the minimum") {
-		t.Errorf("CheckAll() error = %v, want 6 scores below the minimum", err)
-	}
-	if len(res.Regressions) != 6 {
-		t.Errorf("CheckAll() Regressions = %v", res.Regressions)
-	}
-	if !bytes.Contains(
-		out.Bytes(),
-		[]byte("\nBelow the minimum:\n  mobile a.test/: performance 87 < 90\n"),
-	) {
-		t.Errorf("CheckAll() output misses the scores below the minimum:\n%s", out.String())
-	}
-}
-
-func TestShortURL(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://a.test/x?q=1": "a.test/x?q=1",
-		"a.test":               "a.test",
-	} {
-		if got := ShortURL(in); got != want {
-			t.Errorf("ShortURL(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestMarkdown(t *testing.T) {
-	if got := Markdown(Result{}); got != "Each page meets the minimum scores.\n" {
+	if got := Markdown(Result{Ignored: 3}); got != "No audit fails. Ignored by the page list: 3.\n" {
 		t.Errorf("Markdown() of an empty result = %q", got)
 	}
+	lcp := Audit{Category: "performance", ID: "lcp", Score: 62, Display: "3.1 s"}
 	res := Result{
 		Reports: []Report{
 			report("https://a.test/", "mobile", 89, 100, 96, 100),
 			report("https://a.test/", "desktop", 99, 95, 100, -1),
 			report("https://b.test/x", "desktop", 100, 100, 100, 100),
 		},
-		Regressions: []Regression{
-			{
-				Page:     "https://a.test/",
-				Strategy: "mobile",
-				Category: "performance",
-				Score:    89,
-				Min:      90,
-			},
+		Failing: []Finding{
+			{Page: "https://a.test/", Strategy: "mobile", Audit: lcp},
+			{Page: "https://a.test/", Strategy: "desktop", Audit: Audit{
+				Category: "performance", ID: "lcp", Score: 80,
+			}},
+			{Page: "https://b.test/x", Strategy: "desktop", Audit: Audit{
+				Category: "seo", ID: "canonical", Score: 0,
+			}},
 		},
-		Failed: []string{"c.test/: Quota exceeded"},
+		Ignored: 1,
+		Failed:  []string{"c.test/: Quota exceeded"},
 	}
-	want := "**Below the minimum**\n" +
-		"- mobile a.test/: performance 89 < 90\n" +
+	want := "**Failing (3)**\n" +
+		"- a.test/ performance/lcp: mobile 62 (3.1 s), desktop 80\n" +
+		"- b.test/x seo/canonical: desktop 0\n" +
+		"Ignored by the page list: 1.\n" +
 		"**Errors**\n" +
 		"- c.test/: Quota exceeded\n" +
 		"```\n" +
@@ -175,7 +227,7 @@ func TestWriteMarkdown(t *testing.T) {
 	if err := WriteMarkdown(path, Result{}); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(path); err != nil || !bytes.Contains(b, []byte("minimum")) {
+	if b, err := os.ReadFile(path); err != nil || !bytes.Contains(b, []byte("No audit fails")) {
 		t.Errorf("WriteMarkdown() wrote %q, %v", b, err)
 	}
 	if err := WriteMarkdown(filepath.Join(path, "sub"), Result{}); err == nil {
