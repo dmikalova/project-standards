@@ -91,6 +91,27 @@ Lighthouse result as JSON in `$TMPDIR/pagespeed/`. The API key comes from
 `$PAGESPEED_API_KEY`, or from the `pagespeed` secret in Secret Manager through
 `gcloud`. The infrastructure stack `gcp/infra/baseline` makes the key.
 
+`mage pagespeed:pages <file>` scores each page of a page list. The list can
+set minimum scores, such as `min performance 90`. Put `noindex` after the URL
+of a page that is noindex on purpose, so the SEO minimum does not apply to it.
+A score below the minimum fails the run.
+
+To score the pages each week and post a summary to Discord #maintenance, call
+the `pagespeed.yaml` workflow. It runs `mage pagespeed` by default:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 10 * * 1"
+  workflow_dispatch:
+jobs:
+  pagespeed:
+    uses: dmikalova/project-standards/.github/workflows/pagespeed.yaml@main
+    permissions:
+      contents: read
+      id-token: write
+```
+
 ### Other projects
 
 Install the binary (dotfiles does this):

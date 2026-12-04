@@ -354,12 +354,23 @@ func TestReportNameQuery(t *testing.T) {
 func TestCheckAll(t *testing.T) {
 	srv, _ := server(t, http.StatusOK, sample)
 	c := Client{HTTP: srv.Client(), BaseURL: srv.URL, Key: "k"}
-	pages := []string{"https://a.test/", "https://b.test/card/1", "https://c.test/?q=x"}
+	list := List{Pages: []Page{
+		{URL: "https://a.test/"},
+		{URL: "https://b.test/card/1"},
+		{URL: "https://c.test/?q=x", NoIndex: true},
+	}}
 	var out bytes.Buffer
-	if err := CheckAll(context.Background(), c, pages, t.TempDir(), 8, &out); err != nil {
+	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 8, &out)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if len(res.Reports) != 3*len(Strategies) || res.Regressions != nil || res.Failed != nil {
+		t.Errorf("CheckAll() = %+v, want only reports", res)
+	}
 	text := out.String()
+	if strings.Contains(text, "Below the minimum") {
+		t.Errorf("CheckAll() lists scores below the minimum, but the list has none:\n%s", text)
+	}
 	a := strings.Index(text, "a.test-mobile.json")
 	b := strings.Index(text, "b.test_card_1-mobile.json")
 	cc := strings.Index(text, "c.test_q_x-mobile.json")
@@ -378,37 +389,19 @@ func TestCheckAllErrors(t *testing.T) {
 	bad, _ := server(t, http.StatusTooManyRequests, `{"error": {"message": "Quota exceeded"}}`)
 	c := Client{HTTP: bad.Client(), BaseURL: bad.URL, Key: "k"}
 	var out bytes.Buffer
-	err := CheckAll(context.Background(), c, []string{"https://x.test/", "https://y.test/"},
-		t.TempDir(), 0, &out)
+	list := List{Pages: []Page{{URL: "https://x.test/"}, {URL: "https://y.test/"}}}
+	res, err := CheckAll(context.Background(), c, list, t.TempDir(), 0, &out)
 	if err == nil || strings.Count(err.Error(), "Quota exceeded") != 2*len(Strategies) {
 		t.Errorf("CheckAll() error = %v, want one error per page and strategy", err)
+	}
+	if len(res.Failed) != 2 || !strings.HasPrefix(res.Failed[1], "y.test/: ") {
+		t.Errorf("CheckAll() Failed = %q, want one line per page", res.Failed)
 	}
 	if !bytes.Contains(out.Bytes(), []byte("https://y.test/\n  error:")) {
 		t.Errorf("CheckAll() output misses the error of the second page:\n%s", out.String())
 	}
 	if bytes.Contains(out.Bytes(), []byte("lowest")) {
 		t.Errorf("CheckAll() summary has a lowest row with no reports:\n%s", out.String())
-	}
-}
-
-func TestReadPages(t *testing.T) {
-	got, err := ReadPages(strings.NewReader(
-		"# the sites\nkeyforge.cards\n\n  https://decks.keyforge.cards/d/x  \n",
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"https://keyforge.cards/", "https://decks.keyforge.cards/d/x"}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Errorf("ReadPages() = %q, want %q", got, want)
-	}
-	for _, in := range []string{"", "# only a comment\n", "http://%zz\n"} {
-		if _, err := ReadPages(strings.NewReader(in)); err == nil {
-			t.Errorf("ReadPages(%q) error = nil", in)
-		}
-	}
-	if _, err := ReadPages(errReader{}); err == nil {
-		t.Error("ReadPages() error = nil when the read fails")
 	}
 }
 

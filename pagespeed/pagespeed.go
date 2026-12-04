@@ -22,6 +22,22 @@
 // pages at a time, then prints a summary table of all the scores. A project
 // that has many sites or page kinds keeps the list in its repo.
 //
+// # Page list
+//
+// The page list has one page URL or bare host on each line. Blank lines and
+// lines that start with # are skipped. A line such as
+//
+//	min performance 90
+//
+// sets the minimum score of a category (performance, accessibility,
+// best-practices or seo). A score below the minimum fails the run. Put
+// "noindex" after the URL of a page that is noindex on purpose, such as a
+// search page: the SEO minimum does not apply to it.
+//
+// If $PAGESPEED_SUMMARY names a file, Pages also writes a short Markdown
+// summary there, even when the run fails. The pagespeed workflow posts it to
+// Discord.
+//
 // # Key
 //
 // The API key comes from $PAGESPEED_API_KEY, else from the Secret Manager
@@ -31,6 +47,7 @@ package pagespeed
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -57,16 +74,16 @@ func Check(ctx context.Context, url string) error {
 const Workers = 4
 
 // Pages scores every page of a page list file on mobile and desktop, then
-// prints a summary table of all the scores. The file has one page URL or
-// bare host on each line. Blank lines and lines that start with # are
-// skipped. Put the pages that matter in the list: the home page, and also a
-// detail page and a page with a query.
+// prints a summary table of all the scores and the scores below the minimum.
+// See the package documentation for the file format. Put the pages that
+// matter in the list: the home page, and also a detail page and a page with a
+// query.
 func Pages(ctx context.Context, file string) error {
 	f, err := os.Open(filepath.Clean(file))
 	if err != nil {
 		return err
 	}
-	pages, err := ps.ReadPages(f)
+	list, err := ps.ReadList(f)
 	_ = f.Close()
 	if err != nil {
 		return err
@@ -76,5 +93,6 @@ func Pages(ctx context.Context, file string) error {
 		return err
 	}
 	dir := filepath.Join(os.TempDir(), "pagespeed")
-	return ps.CheckAll(ctx, ps.NewClient(key), pages, dir, Workers, os.Stdout)
+	res, err := ps.CheckAll(ctx, ps.NewClient(key), list, dir, Workers, os.Stdout)
+	return errors.Join(err, ps.WriteMarkdown(os.Getenv(ps.SummaryEnv), res))
 }

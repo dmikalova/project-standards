@@ -1,0 +1,122 @@
+# PageSpeed - a reusable workflow that scores a project's public pages
+#
+# Runs the project's mage PageSpeed target (by default `mage pagespeed`, which
+# calls the pagespeed package's Pages with the project's page list), then posts
+# a short summary to Discord #maintenance: the scores below the minimum of the
+# page list, the errors, and one row of scores for each page. The job fails
+# when a score is below the minimum or a page fails.
+#
+# The job federates as the deploy SA, which reads the PageSpeed API key
+# (Secret Manager pagespeed) and the Discord webhook (Secret Manager discord).
+#
+# Usage in a project's .github/workflows/pagespeed.yaml:
+#   on:
+#     schedule:
+#       - cron: "0 10 * * 1"
+#     workflow_dispatch:
+#   jobs:
+#     pagespeed:
+#       uses: dmikalova/project-standards/.github/workflows/pagespeed.yaml@main
+#       permissions:
+#         contents: read
+#         id-token: write
+
+name: PageSpeed
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: The mage target that scores the project's pages
+        type: string
+        required: false
+        default: pagespeed
+
+env:
+  GCP_PROJECT: mklv-infrastructure
+  WIF_PROVIDER: projects/443065563587/locations/global/workloadIdentityPools/github/providers/github-oidc
+  WIF_DEPLOY_SA: github-actions-deploy@mklv-infrastructure.iam.gserviceaccount.com
+  MAGE: github.com/magefile/mage@v1.17.2
+
+jobs:
+  pagespeed:
+    name: PageSpeed
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Go Setup
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: GCP Authn
+        uses: google-github-actions/auth@v3
+        with:
+          service_account: ${{ env.WIF_DEPLOY_SA }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+
+      # The step always succeeds, so the Discord step runs; the last step fails
+      # the job with the score's result.
+      - name: Score
+        id: score
+        env:
+          TARGET: ${{ inputs.target }}
+          PAGESPEED_SUMMARY: ${{ runner.temp }}/pagespeed.md
+        run: |
+          status=0
+          go run "$MAGE" "$TARGET" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ -f "$PAGESPEED_SUMMARY" ]; then
+            cat "$PAGESPEED_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Discord
+        if: always()
+        env:
+          STATUS: ${{ steps.score.outputs.status }}
+          SUMMARY: ${{ runner.temp }}/pagespeed.md
+          REPO: ${{ github.event.repository.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          webhook=$(gcloud secrets versions access latest --secret=discord --project="$GCP_PROJECT" | jq -r .MAINTENANCE_WEBHOOK_URL)
+          echo "::add-mask::$webhook"
+
+          if [ -f "$SUMMARY" ]; then
+            description=$(cat "$SUMMARY")
+          else
+            description="The run failed before it scored the pages. See the run log."
+          fi
+          if [ "$STATUS" = 0 ]; then
+            title="✅ ${REPO} PageSpeed"
+            color=3066993
+          else
+            title="❌ ${REPO} PageSpeed"
+            color=15158332
+          fi
+          # Discord caps an embed description at 4096 characters. Close a code
+          # block that the cut leaves open.
+          if [ ${#description} -gt 4000 ]; then
+            description="${description:0:4000}"$'\n…\n```'
+          fi
+
+          code=$(jq -n --arg title "$title" --arg url "$RUN_URL" --arg description "$description" \
+            --argjson color "$color" \
+            '{embeds: [{title: $title, url: $url, description: $description, color: $color}]}' |
+            curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @- "$webhook")
+          echo "Discord returned HTTP $code"
+          [ "${code:0:1}" = 2 ]
+
+      - name: Result
+        env:
+          STATUS: ${{ steps.score.outputs.status }}
+        run: |
+          if [ "$STATUS" != 0 ]; then
+            echo "::error::A page failed or scored below the minimum. See the Score step."
+            exit 1
+          fi

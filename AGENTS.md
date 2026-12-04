@@ -32,6 +32,7 @@ A bump can reformat files in every project. Tell the user before you bump.
 | `workflows/cicd.yaml`        | The reusable CI/CD workflow every project calls            |
 | `workflows/conform.yaml`     | Weekly conformance, and this repo's own action updates     |
 | `workflows/self.yaml`        | This repo's own CI/CD, through `cicd.yaml`                 |
+| `workflows/pagespeed.yaml`   | Reusable weekly PageSpeed scores, posted to Discord        |
 | `actions/detect`             | Detect a project's languages, gate and kind                |
 | `actions/check`              | Run a project's checks, shared by cicd and conformance     |
 | `actions/setup`              | Build the `project-standards` binary from the same ref     |

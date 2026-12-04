@@ -328,18 +328,30 @@ func checkPage(
 	return reports, errors.Join(errs...)
 }
 
-// CheckAll runs Check on each page, at most workers pages at a time. It
-// writes the output of each page in the order of pages, then a summary table
-// with one row for each page and strategy. It checks every page even after
-// one fails, then returns the errors together.
+// Result is the outcome of CheckAll.
+type Result struct {
+	// Reports are the reports that CheckAll got, in page order.
+	Reports []Report
+	// Regressions are the scores below the minimum of the page list.
+	Regressions []Regression
+	// Failed holds one "page: error" line for each page that had an error.
+	Failed []string
+}
+
+// CheckAll runs Check on each page of the list, at most workers pages at a
+// time. It writes the output of each page in the order of the list, then a
+// summary table with one row for each page and strategy, then the scores
+// below the minimum. It checks every page even after one fails. It returns an
+// error when a page fails or a score is below the minimum of the list.
 func CheckAll(
 	ctx context.Context,
 	c Client,
-	pages []string,
+	list List,
 	dir string,
 	workers int,
 	out io.Writer,
-) error {
+) (Result, error) {
+	pages := list.Pages
 	workers = max(1, min(workers, len(pages)))
 	type result struct {
 		text    bytes.Buffer
@@ -353,9 +365,9 @@ func CheckAll(
 		wg.Go(func() {
 			for i := range next {
 				r := &results[i]
-				r.reports, r.err = checkPage(ctx, c, pages[i], dir, &r.text)
+				r.reports, r.err = checkPage(ctx, c, pages[i].URL, dir, &r.text)
 				if r.err != nil {
-					_, _ = fmt.Fprintf(&r.text, "%s\n  error: %v\n\n", pages[i], r.err)
+					_, _ = fmt.Fprintf(&r.text, "%s\n  error: %v\n\n", pages[i].URL, r.err)
 				}
 			}
 		})
@@ -366,16 +378,30 @@ func CheckAll(
 	close(next)
 	wg.Wait()
 
-	var all []Report
+	var res Result
 	var errs []error
 	for i := range results {
 		r := &results[i]
 		_, _ = out.Write(r.text.Bytes())
-		all = append(all, r.reports...)
-		errs = append(errs, r.err)
+		res.Reports = append(res.Reports, r.reports...)
+		res.Regressions = append(res.Regressions, list.Check(pages[i], r.reports)...)
+		if r.err != nil {
+			errs = append(errs, r.err)
+			res.Failed = append(res.Failed, ShortURL(pages[i].URL)+": "+r.err.Error())
+		}
 	}
-	_, _ = io.WriteString(out, Summary(all))
-	return errors.Join(errs...)
+	_, _ = io.WriteString(out, Summary(res.Reports))
+	if len(res.Regressions) > 0 {
+		_, _ = io.WriteString(out, "\nBelow the minimum:\n")
+		for _, g := range res.Regressions {
+			_, _ = io.WriteString(out, "  "+g.String()+"\n")
+		}
+		errs = append(errs, fmt.Errorf(
+			"pagespeed: %d scores are below the minimum",
+			len(res.Regressions),
+		))
+	}
+	return res, errors.Join(errs...)
 }
 
 // Summary writes the scores of many reports as a table: one row for each
@@ -415,29 +441,4 @@ func scoreOf(r Report, id string) int {
 		}
 	}
 	return -1
-}
-
-// ReadPages reads a page list: one page URL or bare host on each line. It
-// skips blank lines and lines that start with #, and normalizes each URL.
-func ReadPages(r io.Reader) ([]string, error) {
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("pagespeed: %w", err)
-	}
-	var pages []string
-	for line := range strings.Lines(string(raw)) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		page, err := NormalizeURL(line)
-		if err != nil {
-			return nil, err
-		}
-		pages = append(pages, page)
-	}
-	if len(pages) == 0 {
-		return nil, errors.New("pagespeed: the page list is empty")
-	}
-	return pages, nil
 }
