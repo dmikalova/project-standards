@@ -45,6 +45,11 @@
 // that move from run to run, and 90 keeps the run from failing on noise. A
 // performance score below 100 with no audit below 90 does not fail the run.
 //
+// To cut the noise further, each page and strategy runs three times. Each
+// category score and each audit score is the median of the runs, and the
+// saved JSON is the run with the median performance score. A run that fails
+// is an error only when all three fail.
+//
 // If $PAGESPEED_SUMMARY names a file, Pages also writes a short Markdown
 // summary there, even when the run fails. The pagespeed workflow posts it to
 // Discord.
@@ -80,8 +85,9 @@ func Check(ctx context.Context, url string) error {
 	return ps.Check(ctx, ps.NewClient(key), page, dir, os.Stdout)
 }
 
-// Workers is how many pages Pages checks at a time. Each page makes two API
-// calls of up to about a minute.
+// Workers is how many pages Pages checks at a time. Each page makes six API
+// calls, three runs for each strategy, of up to about a minute each. The API
+// allows 25,000 calls a day.
 const Workers = 4
 
 // Pages scores every page of a page list file on mobile and desktop, then

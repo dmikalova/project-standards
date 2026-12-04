@@ -49,11 +49,20 @@ type Client struct {
 	BaseURL string
 	// Key is the API key.
 	Key string
+	// Runs is how many times a check scores each page and strategy. It uses
+	// the median of the runs. Less than 1 means 1.
+	Runs int
 }
 
-// NewClient returns a client for the real API.
+// NewClient returns a client for the real API that scores each page and
+// strategy Runs times.
 func NewClient(key string) Client {
-	return Client{HTTP: &http.Client{Timeout: 3 * time.Minute}, BaseURL: APIURL, Key: key}
+	return Client{
+		HTTP:    &http.Client{Timeout: 3 * time.Minute},
+		BaseURL: APIURL,
+		Key:     key,
+		Runs:    Runs,
+	}
 }
 
 // Score is one category's score, 0 to 100.
@@ -80,6 +89,8 @@ type Report struct {
 	LighthouseVersion string
 	Scores            []Score
 	Failing           []Audit
+	// Runs is how many runs Median merged into the report, or 0 for one run.
+	Runs int
 }
 
 // response is the part of the API response a Report needs.
@@ -199,7 +210,11 @@ func percent(s float64) int {
 // category.
 func Format(r Report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s, Lighthouse %s)\n", r.URL, r.Strategy, r.LighthouseVersion)
+	runs := ""
+	if r.Runs > 1 {
+		runs = fmt.Sprintf(", median of %d runs", r.Runs)
+	}
+	fmt.Fprintf(&b, "%s (%s, Lighthouse %s%s)\n", r.URL, r.Strategy, r.LighthouseVersion, runs)
 	parts := make([]string, 0, len(r.Scores))
 	for _, s := range r.Scores {
 		parts = append(parts, fmt.Sprintf("%s %d", s.Title, s.Score))
@@ -312,11 +327,25 @@ func checkPage(
 	var reports []Report
 	var errs []error
 	for _, strategy := range Strategies {
-		r, raw, err := c.Run(ctx, pageURL, strategy)
-		if err != nil {
-			errs = append(errs, err)
+		// A failed run is an error only when no run of the strategy works.
+		var runs []Report
+		var raws [][]byte
+		var runErrs []error
+		for range max(1, c.Runs) {
+			r, raw, err := c.Run(ctx, pageURL, strategy)
+			if err != nil {
+				runErrs = append(runErrs, err)
+				continue
+			}
+			runs = append(runs, r)
+			raws = append(raws, raw)
+		}
+		if len(runs) == 0 {
+			errs = append(errs, errors.Join(runErrs...))
 			continue
 		}
+		r, keep := Median(runs)
+		raw := raws[keep]
 		path := filepath.Join(dir, ReportName(pageURL, strategy))
 		if err := os.WriteFile(path, raw, 0o600); err != nil {
 			errs = append(errs, fmt.Errorf("pagespeed: %w", err))
