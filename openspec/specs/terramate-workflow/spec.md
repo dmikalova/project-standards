@@ -4,7 +4,7 @@
 
 Reusable GitHub Actions workflow for applying Terramate + OpenTofu
 infrastructure stacks. Authenticates to GCP via Workload Identity Federation,
-decrypts secrets with SOPS/Age, and runs `terramate script run cicd` to apply
+decrypts secrets with SOPS and a Cloud KMS key, and runs `terramate script run cicd` to apply
 all non-manual stacks.
 
 ## Requirements
@@ -60,39 +60,38 @@ the `github-actions-infra` service account.
 - **THEN** `github-actions-infra` impersonates `tofu-ci` via the
   `roles/iam.serviceAccountTokenCreator` role
 
-### Requirement: Age key managed in OpenTofu via SOPS provider
+### Requirement: SOPS key managed in OpenTofu as a Cloud KMS key
 
-The `sops-age-key` Secret Manager secret SHALL be managed in OpenTofu, with its
-value read from `secrets/age.sops.json` via the SOPS provider. This bootstraps
-CI access after a single local apply.
+The infrastructure repository's SOPS files SHALL have their data keys wrapped
+by the Cloud KMS key `sops` (key ring `sops`, location `global`), which the
+baseline stack manages. `.sops.yaml` names the key. No age key SHALL exist.
 
-#### Scenario: Secret created from SOPS-encrypted source
+#### Scenario: Key created by the baseline stack
 
-- **WHEN** `tofu apply` runs in the baseline stack (locally, with the Age key
-  available)
-- **THEN** the Age private key is read from `age.sops.json` (`keys_file_base64`,
-  base64-decoded) and stored in Secret Manager as `sops-age-key`
+- **WHEN** `tofu apply` runs in the baseline stack
+- **THEN** the key ring and key exist, and `github-actions-infra`, `tofu-ci`
+  and the owner have `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key
 
-#### Scenario: Key rotation via SOPS
+#### Scenario: Key rotation
 
-- **WHEN** the Age key is rotated in `age.sops.json`
-- **THEN** running `tofu apply` updates the Secret Manager secret version
+- **WHEN** Cloud KMS rotates the key (once a year)
+- **THEN** old key versions still decrypt the files, and no file changes
 
-### Requirement: Workflow retrieves SOPS Age key from GCP Secret Manager
+### Requirement: Workflow decrypts SOPS with the Cloud KMS key
 
-The workflow SHALL fetch the Age private key from GCP Secret Manager and export
-it as `SOPS_AGE_KEY` for SOPS decryption.
+The workflow SHALL decrypt the SOPS files with the Cloud KMS key through the
+GCP credentials from workload identity federation. It SHALL NOT read a key
+from Secret Manager.
 
-#### Scenario: Age key retrieved successfully
+#### Scenario: Decryption through WIF
 
 - **WHEN** the workflow authenticates via WIF as `github-actions-infra`
-- **THEN** it retrieves the `sops-age-key` secret from GCP Secret Manager and
-  exports `SOPS_AGE_KEY`
+- **THEN** SOPS decrypts the files with the Cloud KMS key
 
-#### Scenario: App deploy SA cannot access Age key
+#### Scenario: App deploy SA cannot decrypt
 
 - **WHEN** a workflow authenticates as `github-actions-deploy` (app SA)
-- **THEN** it SHALL NOT have access to the `sops-age-key` secret
+- **THEN** it SHALL NOT have access to the Cloud KMS key
 
 ### Requirement: Workflow checks out source
 
