@@ -11,7 +11,7 @@
       "type": "string"
     },
     "name": {
-      "description": "App identifier: the container image tag and the Cloud Run service name.",
+      "description": "App identifier: the container image tag, the name of the main Cloud Run service, and the app label that CI uses to find every service of the app.",
       "type": "string",
       "minLength": 1
     },

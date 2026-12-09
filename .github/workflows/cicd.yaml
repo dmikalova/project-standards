@@ -8,6 +8,7 @@
 #           binaries with goreleaser, everything else gets a gh release
 #   deploy  image:    image build and GHCR push
 #           cloudrun: the same, then Atlas schema apply and Cloud Run deploy
+#                     to every service with the label app=<name>
 #           infra:    terramate apply
 #   notify  posts every main-branch result, pass or fail, to Discord #deploys,
 #           with the run's warning and notice annotations (deprecations,
@@ -330,16 +331,37 @@ jobs:
             --schema "$SCHEMA" \
             --auto-approve
 
+      # Tofu owns the services of an app (infrastructure ADR 0011). Each one
+      # has the label app=<name>. The deploy sets the image of each service,
+      # and of the main service last, so the main service does not call an
+      # extra service that runs an older image.
       - name: Cloud Run Deploy
         if: env.CLOUDRUN == 'true'
         env:
           GAR: ${{ steps.image.outputs.gar }}
         run: |
-          gcloud run deploy "$NAME" \
-            --image "$GAR" \
+          services=$(gcloud run services list \
+            --filter="metadata.labels.app=$NAME" \
+            --format='value(metadata.name)' \
             --region "$GCP_REGION" \
-            --project "$GCP_PROJECT" \
-            --quiet
+            --project "$GCP_PROJECT")
+
+          if [ -z "$services" ]; then
+            echo "::error::No Cloud Run service has the label app=$NAME. Add the service in the infrastructure repository."
+            exit 1
+          fi
+
+          extra=$(echo "$services" | grep -vx "$NAME" || true)
+          main=$(echo "$services" | grep -x "$NAME" || true)
+
+          for service in $extra $main; do
+            echo "Deploy $GAR to $service"
+            gcloud run services update "$service" \
+              --image "$GAR" \
+              --region "$GCP_REGION" \
+              --project "$GCP_PROJECT" \
+              --quiet
+          done
 
   # Runs on scheduled runs too, where release is skipped, to correct drift.
   deploy-infra:
