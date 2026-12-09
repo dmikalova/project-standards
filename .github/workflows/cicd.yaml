@@ -392,13 +392,21 @@ jobs:
         with:
           tofu_wrapper: false
 
-      # SOPS decrypts with the Cloud KMS key in the infrastructure repo's
-      # .sops.yaml, through the GCP login above. No age key is needed.
       - name: SOPS Setup
         run: |
           curl -fsSL -o /tmp/sops "https://github.com/getsops/sops/releases/download/v3.11.0/sops-v3.11.0.linux.amd64"
           chmod +x /tmp/sops
           sudo mv /tmp/sops /usr/local/bin/sops
+
+      - name: SOPS Age Key
+        run: |
+          SOPS_AGE_KEY=$(gcloud secrets versions access latest --secret=sops-age-key --project="$GCP_PROJECT")
+          echo "::add-mask::$(echo "$SOPS_AGE_KEY" | tail -1)"
+          {
+            echo "SOPS_AGE_KEY<<EOF"
+            echo "$SOPS_AGE_KEY"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       - name: Terramate Setup
         uses: terramate-io/terramate-action@v3
