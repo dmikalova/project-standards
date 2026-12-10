@@ -32,10 +32,6 @@ inputs:
     description: "<from>..<to> of the commits to lint, or empty for merge-base..HEAD"
     required: false
     default: ""
-  npm-token:
-    description: token for the private @dmikalova npm packages Deno and Node projects install
-    required: false
-    default: ""
 
 runs:
   using: composite
@@ -104,10 +100,7 @@ runs:
     - name: Deno Check
       if: inputs.deno == 'true'
       shell: bash
-      env:
-        NPM_TOKEN: ${{ inputs.npm-token }}
       run: |
-        [ -f .npmrc ] && cp .npmrc "$HOME/.npmrc"
         deno install
         if deno task 2>&1 | grep -qE '^- build$'; then deno task build; fi
         deno lint
@@ -116,7 +109,7 @@ runs:
 
     # Vite+ runs the whole Node check (ADR 0008). Each project sets its lint,
     # format and test rules in vite.config.ts. vp install reads the package
-    # manager from the lockfile; pnpm reads the project's .npmrc itself.
+    # manager from the lockfile.
     - name: Vite+ Setup
       if: inputs.node == 'true'
       uses: voidzero-dev/setup-vp@v1.22.0
@@ -126,8 +119,6 @@ runs:
     - name: Node Check
       if: inputs.node == 'true'
       shell: bash
-      env:
-        NPM_TOKEN: ${{ inputs.npm-token }}
       run: |
         vp install
         if jq -e '.scripts.build' package.json >/dev/null; then vp run build; fi

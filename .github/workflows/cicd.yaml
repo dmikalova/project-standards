@@ -88,10 +88,6 @@ jobs:
         with:
           fetch-depth: 0 # full history for commit and secret scanning
 
-      - name: Packages Token
-        id: packages
-        uses: dmikalova/project-standards/.github/actions/packages-token@main
-
       - name: Check
         uses: dmikalova/project-standards/.github/actions/check@main
         with:
@@ -105,7 +101,6 @@ jobs:
           # force push's before is no longer in the history, so it lints the
           # default range instead.
           commit-range: ${{ github.event_name == 'push' && !github.event.forced && format('{0}..{1}', github.event.before, github.sha) || github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
-          npm-token: ${{ steps.packages.outputs.token }}
 
   release:
     name: Release
@@ -214,10 +209,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Packages Token
-        id: packages
-        uses: dmikalova/project-standards/.github/actions/packages-token@main
-
       - name: Image Name
         id: image
         run: |
@@ -232,7 +223,6 @@ jobs:
       # standard two-stage distroless image.
       - name: Buildah Build
         env:
-          NPM_TOKEN: ${{ steps.packages.outputs.token }}
           IMAGE: ${{ steps.image.outputs.local }}
           DENO: ${{ needs.detect.outputs.deno }}
         run: |
@@ -241,14 +231,12 @@ jobs:
             buildah build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE" .
           elif [ "$DENO" = true ]; then
             DENO_VERSION=$(cat .deno-version)
-            [ -f .npmrc ] && cp .npmrc "$HOME/.npmrc"
 
             BUILD=$(buildah from "ghcr.io/denoland/deno:${DENO_VERSION}")
             buildah config --workingdir /app "$BUILD"
-            [ -f "$HOME/.npmrc" ] && buildah copy "$BUILD" "$HOME/.npmrc" /root/.npmrc
             buildah copy "$BUILD" deno.lock deno.jsonc /app/
             buildah copy "$BUILD" src /app/src
-            buildah run --env NPM_TOKEN="$NPM_TOKEN" "$BUILD" -- deno install
+            buildah run "$BUILD" -- deno install
 
             ARTIFACT=$(buildah from "ghcr.io/denoland/deno:distroless-${DENO_VERSION}")
             buildah copy --from "$BUILD" "$ARTIFACT" /app /app

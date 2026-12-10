@@ -11,8 +11,7 @@
 #
 # All GitHub changes go through the gh CLI, authenticated with the
 # infrastructure GitHub token (Secret Manager github-token). Only this
-# repository's own federated identity can read it. The checks read the GitHub
-# Packages token (Secret Manager github-packages-ci) the same way. The Discord
+# repository's own federated identity can read it. The Discord
 # summary uses the deploy SA.
 
 name: Conformance
@@ -96,10 +95,6 @@ jobs:
           token=$(gcloud secrets versions access latest --secret=github-token --project="$GCP_PROJECT")
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          # The GitHub Packages token, for the checks of projects with an .npmrc.
-          packages=$(gcloud secrets versions access latest --secret=github-packages-ci --project="$GCP_PROJECT" | jq -r .PKG_READ_TOKEN)
-          echo "::add-mask::$packages"
-          echo "packages=$packages" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -156,7 +151,6 @@ jobs:
           tofu: ${{ steps.detect.outputs.tofu }}
           terramate: ${{ steps.detect.outputs.terramate }}
           gate: ${{ steps.detect.outputs.gate }}
-          npm-token: ${{ steps.token.outputs.packages }}
 
       # createCommitOnBranch commits are signed by GitHub, which the rulesets
       # require. expectedHeadOid makes a concurrent push fail the commit rather

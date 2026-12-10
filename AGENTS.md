@@ -37,7 +37,6 @@ A bump can reformat files in every project. Tell the user before you bump.
 | `actions/check`              | Run a project's checks, shared by cicd and conformance     |
 | `actions/setup`              | Build the `project-standards` binary from the same ref     |
 | `actions/annotations`        | Collect a run's warnings and notices for Discord           |
-| `actions/packages-token`     | Read the GitHub Packages token for a project with .npmrc   |
 
 ### Conventions
 
@@ -48,8 +47,3 @@ A bump can reformat files in every project. Tell the user before you bump.
 - Automation that changes GitHub (branches, commits, repo listing) uses the `gh`
   CLI. Only this repo and infrastructure may use the full-permission GitHub
   token.
-- Read the GitHub Packages token with `actions/packages-token`. A project
-  with an `.npmrc` needs it. The token is in the Secret Manager secret
-  `github-packages-ci`. Only the federated identity of each such project can
-  read it. Add a new project to that grant in the infrastructure `platform`
-  stack. Do not add the token as a repository secret.
