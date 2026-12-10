@@ -47,4 +47,9 @@ A bump can reformat files in every project. Tell the user before you bump.
   workflow, `./` resolves against the caller's repository.
 - Automation that changes GitHub (branches, commits, repo listing) uses the `gh`
   CLI. Only this repo and infrastructure may use the full-permission GitHub
-  token; every other project gets `PKG_READ_TOKEN`.
+  token.
+- Read the GitHub Packages token with `actions/packages-token`. A project
+  with an `.npmrc` needs it. The token is in the Secret Manager secret
+  `github-packages-ci`. Only the federated identity of each such project can
+  read it. Add a new project to that grant in the infrastructure `platform`
+  stack. Do not add the token as a repository secret.
