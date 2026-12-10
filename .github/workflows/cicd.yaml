@@ -89,6 +89,10 @@ jobs:
         with:
           fetch-depth: 0 # full history for commit and secret scanning
 
+      - name: Packages Token
+        id: packages
+        uses: dmikalova/project-standards/.github/actions/packages-token@main
+
       - name: Check
         uses: dmikalova/project-standards/.github/actions/check@main
         with:
@@ -102,7 +106,7 @@ jobs:
           # force push's before is no longer in the history, so it lints the
           # default range instead.
           commit-range: ${{ github.event_name == 'push' && !github.event.forced && format('{0}..{1}', github.event.before, github.sha) || github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
-          npm-token: ${{ secrets.PKG_READ_TOKEN }}
+          npm-token: ${{ steps.packages.outputs.token }}
 
   release:
     name: Release
@@ -211,6 +215,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Packages Token
+        id: packages
+        uses: dmikalova/project-standards/.github/actions/packages-token@main
+
       - name: Image Name
         id: image
         run: |
@@ -225,7 +233,7 @@ jobs:
       # standard two-stage distroless image.
       - name: Buildah Build
         env:
-          NPM_TOKEN: ${{ secrets.PKG_READ_TOKEN }}
+          NPM_TOKEN: ${{ steps.packages.outputs.token }}
           IMAGE: ${{ steps.image.outputs.local }}
           DENO: ${{ needs.detect.outputs.deno }}
         run: |

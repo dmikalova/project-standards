@@ -37,6 +37,7 @@ A bump can reformat files in every project. Tell the user before you bump.
 | `actions/check`              | Run a project's checks, shared by cicd and conformance     |
 | `actions/setup`              | Build the `project-standards` binary from the same ref     |
 | `actions/annotations`        | Collect a run's warnings and notices for Discord           |
+| `actions/packages-token`     | Read the GitHub Packages token for a project with .npmrc   |
 
 ### Conventions
 
