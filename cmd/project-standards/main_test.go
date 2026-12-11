@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -468,6 +470,58 @@ func TestUpdateActions(t *testing.T) {
 			}
 			if stdout.String() != tt.stdout {
 				t.Errorf("stdout = %q, want %q", stdout.String(), tt.stdout)
+			}
+			if tt.stderr != "" && stderr.String() != tt.stderr {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tt.stderr)
+			}
+		})
+	}
+}
+
+func TestDBGuard(t *testing.T) {
+	dir := t.TempDir()
+	replaced := filepath.Join(dir, "replaced.sql")
+	dropped := filepath.Join(dir, "dropped.sql")
+	for file, sql := range map[string]string{
+		replaced: "ALTER TABLE t DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (true);",
+		dropped:  "ALTER TABLE t DROP COLUMN c;",
+	} {
+		if err := os.WriteFile(file, []byte(sql), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name   string
+		args   []string
+		status int
+		stderr string
+	}{
+		{name: "replacement", args: []string{"db-guard", replaced}},
+		{
+			name:   "column dropped",
+			args:   []string{"db-guard", dropped},
+			status: 1,
+			stderr: "project-standards: destructive changes in " + dropped + ":\n" +
+				`  statement 1: drops column "c" of table "t"` + "\n",
+		},
+		{name: "no file", args: []string{"db-guard"}, status: 2},
+		{name: "two files", args: []string{"db-guard", replaced, dropped}, status: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			noConform := func() (*conform.Report, error) { return nil, nil }
+			noNotes := func(string, string) (string, error) { return "", nil }
+			if got := run(
+				tt.args,
+				&stdout,
+				&stderr,
+				&fakeChecker{},
+				noConform,
+				noUpdate,
+				noNotes,
+			); got != tt.status {
+				t.Errorf("status = %d, want %d", got, tt.status)
 			}
 			if tt.stderr != "" && stderr.String() != tt.stderr {
 				t.Errorf("stderr = %q, want %q", stderr.String(), tt.stderr)

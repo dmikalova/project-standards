@@ -298,6 +298,18 @@ jobs:
         if: env.CLOUDRUN == 'true' && steps.schema.outputs.skip != 'true'
         uses: ariga/setup-atlas@v0
 
+      # The schema guard is a command of the project-standards binary.
+      - name: Go Setup
+        if: env.CLOUDRUN == 'true' && steps.schema.outputs.skip != 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false # the setup action caches Go
+
+      - name: Setup project-standards
+        if: env.CLOUDRUN == 'true' && steps.schema.outputs.skip != 'true'
+        uses: dmikalova/project-standards/.github/actions/setup@main
+
       - name: Atlas Schema Apply
         if: env.CLOUDRUN == 'true' && steps.schema.outputs.skip != 'true'
         env:
@@ -314,8 +326,11 @@ jobs:
           echo "Planned changes:"
           cat /tmp/migration.sql
 
-          if grep -qiE "DROP (TABLE|COLUMN|INDEX|CONSTRAINT)" /tmp/migration.sql; then
-            echo "::error::Destructive changes detected! Apply manually with 'deno task db:apply' then push again."
+          # The guard refuses a drop of a table, a schema or a column, and a drop
+          # of a constraint or an index that the plan does not add again with
+          # the same name. A replacement, such as a new CHECK limit, passes.
+          if ! project-standards db-guard /tmp/migration.sql; then
+            echo "::error::The schema plan has destructive changes. Check it with 'mage db:diff', apply it by hand with 'mage db:apply' (project-standards db package), then run this workflow again."
             exit 1
           fi
 

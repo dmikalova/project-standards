@@ -114,6 +114,44 @@ jobs:
       id-token: write
 ```
 
+### Database schema
+
+A `cloudrun` project with a `db/schema.hcl` gets its schema applied by the
+cicd workflow before the deploy. The workflow plans the change with
+`atlas schema diff`. Then `project-standards db-guard` checks the plan. The
+guard refuses a plan that:
+
+- drops a table, a schema or a column
+- drops a constraint or an index and does not add it again with the same name
+- drops a constraint or an index with `CASCADE`
+
+A drop and an add of the same name is a replacement, such as a new limit in a
+CHECK constraint. The workflow applies it. The guard does not find a column
+type change, so review a plan that makes a column type narrower.
+
+Import the `db` package to plan and apply the schema locally:
+
+```go
+import (
+ //mage:import db
+ _ "github.com/dmikalova/project-standards/db"
+)
+```
+
+- `mage db:diff` prints the plan against the app database and the
+  destructive changes in it.
+- `mage db:apply` prints the plan and asks for the schema name. Then it
+  applies the plan. It stops if the plan changes after it shows it. Use it
+  for a plan that the workflow refuses, then run the workflow again.
+- `mage db:guard <file>` checks a plan file.
+
+The targets find the database the same way as the workflow. The app name is
+the `name` in `mklv.config.json`, or the repository name. The schema is the
+app name with underscores for dashes. The database URL is
+`$DATABASE_URL_SESSION`, or `DATABASE_URL_SESSION` in the `<name>-config`
+secret in `mklv-infrastructure`, read with `gcloud`. The targets do not print
+the URL. Atlas plans in a Docker container, so Docker must run.
+
 ### Other projects
 
 Install the binary (dotfiles does this):

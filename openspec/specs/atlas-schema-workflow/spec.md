@@ -31,11 +31,12 @@ Developers SHALL be able to run Atlas commands locally for schema operations.
 - **WHEN** a developer runs `atlas schema diff` locally
 - **THEN** Atlas outputs the planned SQL without applying
 
-#### Scenario: Deno task for local apply
+#### Scenario: Mage targets for local diff and apply
 
-- **WHEN** an app has a database schema
-- **THEN** it SHALL provide a `deno task db:apply` that runs Atlas with the
-  local DATABASE_URL
+- **WHEN** an app imports the project-standards `db` package in its magefile
+- **THEN** `mage db:diff` prints the plan against the app database
+- **AND** `mage db:apply` prints the plan, asks for the schema name, then
+  applies it
 
 ### Requirement: CI applies schema changes via Atlas
 
@@ -66,16 +67,24 @@ The workflow SHALL apply safe schema changes without manual intervention.
 - **WHEN** schema changes only add tables, columns, or indexes
 - **THEN** Atlas applies them automatically
 
-#### Scenario: Destructive changes blocked by lint
+#### Scenario: Destructive changes blocked by the guard
 
-- **WHEN** schema changes would drop tables or columns
-- **THEN** the lint step SHALL fail and block the apply
+- **WHEN** schema changes would drop a table, a schema or a column
+- **OR** drop a constraint or an index that the plan does not add again with
+  the same name
+- **THEN** the `project-standards db-guard` step SHALL fail and block the apply
+
+#### Scenario: Replaced constraint or index applied
+
+- **WHEN** schema changes drop a constraint or an index and add it again with
+  the same name, such as a new limit in a CHECK constraint
+- **THEN** the guard allows the plan and Atlas applies it
 
 #### Scenario: Manual apply for destructive changes
 
-- **WHEN** lint fails due to destructive changes
-- **THEN** the developer SHALL apply manually via `deno task db:apply` locally
-- **AND** push again with no schema diff to continue deploy
+- **WHEN** the guard fails due to destructive changes
+- **THEN** the developer SHALL apply manually with `mage db:apply` locally
+- **AND** run the workflow again with no schema diff to continue deploy
 
 ### Requirement: Schema apply runs before deploy
 

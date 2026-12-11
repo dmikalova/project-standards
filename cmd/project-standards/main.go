@@ -12,6 +12,7 @@
 //	project-standards update-actions [-json]
 //	project-standards changelog [-from ref] [-to ref]
 //	project-standards commit-msg <file>
+//	project-standards db-guard <file>
 //
 // The commands are:
 //
@@ -30,6 +31,7 @@
 //	update-actions move the workflows' GitHub Actions to their latest releases
 //	changelog print release notes for the commits in from..to
 //	commit-msg lint a commit message file, for the commit-msg hook
+//	db-guard  check a planned schema migration for destructive changes
 //	version   print the version
 //
 // It runs in the project root. The tools run with `go run pkg@version`, pinned
@@ -48,6 +50,11 @@
 // and reports what it moved and what it could not resolve. Like conform it
 // exits 0 either way, and with -json it prints
 // {"changed": [paths], "updates": [moves], "findings": [...]}.
+//
+// db-guard reads the SQL that `atlas schema diff` prints and exits 1 if it drops
+// a table, a schema or a column, or drops a constraint or an index that it does
+// not add again with the same name. The cicd workflow runs it before it
+// applies a schema.
 //
 // changelog prints Markdown release notes for the commits in from..to (from
 // every commit when from is empty), grouped by Conventional Commit type. The
@@ -70,6 +77,7 @@ import (
 	"github.com/dmikalova/project-standards/internal/changelog"
 	"github.com/dmikalova/project-standards/internal/checks"
 	"github.com/dmikalova/project-standards/internal/conform"
+	"github.com/dmikalova/project-standards/internal/dbguard"
 )
 
 // version is the release version, set by goreleaser with -ldflags.
@@ -181,6 +189,7 @@ const usage = `Usage: project-standards <command>
        project-standards update-actions [-json]
        project-standards changelog [-from ref] [-to ref]
        project-standards commit-msg <file>
+       project-standards db-guard <file>
 
 Runs the shared, language-independent checks in the current directory, which
 must be the project root.
@@ -206,6 +215,9 @@ Commands:
             by Conventional Commit type; an empty -from starts at the root
   commit-msg lint the commit message in <file> with commitlint, for lefthook's
             commit-msg hook
+  db-guard  check the planned schema migration in <file> for destructive
+            changes: a drop of a table, a schema or a column, or of a
+            constraint or an index that the plan does not add again
   version   print the version
 `
 
@@ -246,6 +258,12 @@ func run(
 			return 2
 		}
 		err = c.CommitMessage(fs.Arg(1))
+	case "db-guard":
+		if fs.NArg() != 2 {
+			fs.Usage()
+			return 2
+		}
+		err = dbguard.CheckFile(fs.Arg(1))
 	case "check":
 		err = check(stdout, c)
 	case "fix":
@@ -271,7 +289,11 @@ func run(
 
 // takesArgs are the commands that take arguments after their name.
 var takesArgs = map[string]bool{
-	"conform": true, "update-actions": true, "changelog": true, "commit-msg": true,
+	"conform":        true,
+	"update-actions": true,
+	"changelog":      true,
+	"commit-msg":     true,
+	"db-guard":       true,
 }
 
 func indexCommand(name string) int {
