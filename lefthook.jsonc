@@ -65,6 +65,9 @@
           {
             "run": "! git ls-files '*_test.ts' '*.test.ts' '*_test.js' '*.test.js' | grep -q .",
           },
+          {
+            "run": "! git ls-files 'deno.json*' | grep -q .",
+          },
         ],
       },
 
@@ -73,6 +76,9 @@
         "skip": [
           {
             "run": "! git ls-files '*_test.ts' '*.test.ts' | grep -q .",
+          },
+          {
+            "run": "! git ls-files 'deno.json*' | grep -q .",
           },
         ],
       },
