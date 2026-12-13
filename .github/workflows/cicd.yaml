@@ -366,38 +366,21 @@ jobs:
           main=$(echo "$services" | grep -x "$NAME" || true)
 
           # A Cloud Run instance (infrastructure ADR 0014) is an always-on
-          # extra workload of the app. gcloud has no GA command for it, so
-          # the deploy uses the REST API: read the instance, set the image,
-          # write it back, and wait for the operation.
-          api="https://run.googleapis.com/v2/projects/$GCP_PROJECT/locations/$GCP_REGION/instances"
-          auth="Authorization: Bearer $(gcloud auth print-access-token)"
-          instances=$(curl -fsS -H "$auth" "$api" |
-            jq -r --arg app "$NAME" '.instances[]? | select(.labels.app == $app) | .name')
+          # extra workload of the app. Only gcloud beta can deploy it: a v2
+          # REST PATCH of an instance answers 500.
+          instances=$(gcloud beta run instances list \
+            --filter="metadata.labels.app=$NAME" \
+            --format='value(metadata.name)' \
+            --region "$GCP_REGION" \
+            --project "$GCP_PROJECT")
 
           for instance in $instances; do
-            echo "Deploy $GAR to ${instance##*/}"
-            body=$(curl -fsS -H "$auth" "https://run.googleapis.com/v2/$instance" |
-              jq --arg image "$GAR" '.containers[0].image = $image')
-            op=$(curl -fsS -X PATCH -H "$auth" -H "Content-Type: application/json" \
-              --data "$body" "https://run.googleapis.com/v2/$instance" | jq -r .name)
-
-            for _ in $(seq 60); do
-              result=$(curl -fsS -H "$auth" "https://run.googleapis.com/v2/$op")
-              if [ "$(echo "$result" | jq -r '.done // false')" = "true" ]; then
-                break
-              fi
-              sleep 5
-            done
-
-            if [ "$(echo "$result" | jq -r '.done // false')" != "true" ]; then
-              echo "::error::The deploy to ${instance##*/} did not finish in 5 minutes."
-              exit 1
-            fi
-
-            if [ "$(echo "$result" | jq -r '.error // empty')" != "" ]; then
-              echo "::error::The deploy to ${instance##*/} failed: $(echo "$result" | jq -c .error)"
-              exit 1
-            fi
+            echo "Deploy $GAR to $instance"
+            gcloud beta run instances deploy "$instance" \
+              --image "$GAR" \
+              --region "$GCP_REGION" \
+              --project "$GCP_PROJECT" \
+              --quiet
           done
 
           for service in $extra $main; do
