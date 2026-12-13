@@ -341,10 +341,11 @@ jobs:
             --schema "$SCHEMA" \
             --auto-approve
 
-      # Tofu owns the services of an app (infrastructure ADR 0011). Each one
-      # has the label app=<name>. The deploy sets the image of each service,
-      # and of the main service last, so the main service does not call an
-      # extra service that runs an older image.
+      # Tofu owns the services and instances of an app (infrastructure ADR
+      # 0011 and 0014). Each one has the label app=<name>. The deploy sets the
+      # image of each instance, then of each service, and of the main
+      # service last, so the main service does not call an extra service
+      # that runs an older image.
       - name: Cloud Run Deploy
         if: env.CLOUDRUN == 'true'
         env:
@@ -363,6 +364,41 @@ jobs:
 
           extra=$(echo "$services" | grep -vx "$NAME" || true)
           main=$(echo "$services" | grep -x "$NAME" || true)
+
+          # A Cloud Run instance (infrastructure ADR 0014) is an always-on
+          # extra workload of the app. gcloud has no GA command for it, so
+          # the deploy uses the REST API: read the instance, set the image,
+          # write it back, and wait for the operation.
+          api="https://run.googleapis.com/v2/projects/$GCP_PROJECT/locations/$GCP_REGION/instances"
+          auth="Authorization: Bearer $(gcloud auth print-access-token)"
+          instances=$(curl -fsS -H "$auth" "$api" |
+            jq -r --arg app "$NAME" '.instances[]? | select(.labels.app == $app) | .name')
+
+          for instance in $instances; do
+            echo "Deploy $GAR to ${instance##*/}"
+            body=$(curl -fsS -H "$auth" "https://run.googleapis.com/v2/$instance" |
+              jq --arg image "$GAR" '.containers[0].image = $image')
+            op=$(curl -fsS -X PATCH -H "$auth" -H "Content-Type: application/json" \
+              --data "$body" "https://run.googleapis.com/v2/$instance" | jq -r .name)
+
+            for _ in $(seq 60); do
+              result=$(curl -fsS -H "$auth" "https://run.googleapis.com/v2/$op")
+              if [ "$(echo "$result" | jq -r '.done // false')" = "true" ]; then
+                break
+              fi
+              sleep 5
+            done
+
+            if [ "$(echo "$result" | jq -r '.done // false')" != "true" ]; then
+              echo "::error::The deploy to ${instance##*/} did not finish in 5 minutes."
+              exit 1
+            fi
+
+            if [ "$(echo "$result" | jq -r '.error // empty')" != "" ]; then
+              echo "::error::The deploy to ${instance##*/} failed: $(echo "$result" | jq -c .error)"
+              exit 1
+            fi
+          done
 
           for service in $extra $main; do
             echo "Deploy $GAR to $service"
