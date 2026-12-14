@@ -152,6 +152,21 @@ app name with underscores for dashes. The database URL is
 secret in `mklv-infrastructure`, read with `gcloud`. The targets do not print
 the URL. Atlas plans in a Docker container, so Docker must run.
 
+### Test database
+
+The `testdb` package starts a throwaway Postgres for the tests and the UI
+checks of an app with a `db/schema.hcl`. Each start makes a new container on
+a free local port, with a random password, and applies the schema with Atlas.
+Stop removes the container. No test database is kept or shared.
+
+- In a store test package, call `testdb.Main` from `TestMain`. It sets the
+  URL variable of the tests. If the variable is already set, it uses that
+  database.
+- In a magefile, call `testdb.Start` and `Stop` around the UI check.
+
+Docker must run. Without Docker the database tests skip, except in CI. Atlas
+is the `atlas` binary on the PATH, or else the `arigaio/atlas` image.
+
 ### Other projects
 
 Install the binary (dotfiles does this):
