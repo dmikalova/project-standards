@@ -167,6 +167,14 @@ Stop removes the container. No test database is kept or shared.
 Docker must run. Without Docker the database tests skip, except in CI. Atlas
 is the `atlas` binary on the PATH, or else the `arigaio/atlas` image.
 
+### Live reload
+
+The `dev` package runs a site for local work, for a `mage dev` target. It
+builds the site, runs it behind a proxy at <http://localhost:8080>, and
+watches `internal/` and `cmd/`. After a change it builds and starts the site
+again and reloads each open page. A failed build prints its error and keeps
+the last good server. Set `DEV_PORT` to use another port.
+
 ### Other projects
 
 Install the binary (dotfiles does this):
