@@ -219,6 +219,33 @@ jobs:
             echo "gar=${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/ghcr/dmikalova/$tag"
           } >> "$GITHUB_OUTPUT"
 
+      # Only a cloudrun deploy needs GCP: an image project goes on without it,
+      # and then pulls its base images from Docker Hub.
+      - name: GCP Authn
+        continue-on-error: ${{ env.CLOUDRUN != 'true' }}
+        uses: google-github-actions/auth@v3
+        with:
+          service_account: ${{ env.WIF_DEPLOY_SA }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+
+      # Docker Hub limits the pulls of the shared runners, so base images come
+      # through the Artifact Registry cache. Buildah falls back to Docker Hub
+      # if the cache fails.
+      - name: Docker Hub Cache
+        continue-on-error: true
+        run: |
+          cache="${GCP_REGION}-docker.pkg.dev"
+          gcloud auth print-access-token |
+            buildah login -u oauth2accesstoken --password-stdin "$cache"
+          sudo tee /etc/containers/registries.conf.d/50-dockerhub-cache.conf >/dev/null <<EOF
+          [[registry]]
+          prefix = "docker.io"
+          location = "docker.io"
+
+          [[registry.mirror]]
+          location = "${cache}/${GCP_PROJECT}/dockerhub"
+          EOF
+
       # A Dockerfile controls its own image. Deno apps without one get the
       # standard two-stage distroless image.
       - name: Buildah Build
@@ -267,13 +294,6 @@ jobs:
             buildah tag "$IMAGE" "${GHCR%:*}:latest"
             buildah push "${GHCR%:*}:latest"
           fi
-
-      - name: GCP Authn
-        if: env.CLOUDRUN == 'true'
-        uses: google-github-actions/auth@v3
-        with:
-          service_account: ${{ env.WIF_DEPLOY_SA }}
-          workload_identity_provider: ${{ env.WIF_PROVIDER }}
 
       - name: DB Schema Setup
         id: schema
