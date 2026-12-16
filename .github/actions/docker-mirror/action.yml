@@ -1,12 +1,13 @@
 name: Docker Hub mirror
 description: >-
   Get Docker Hub images from caches, so that the Docker Hub limits on the
-  shared runners do not fail a run. The official images come from Amazon ECR
-  Public, and the Docker daemon also uses Google's cache, mirror.gcr.io.
+  shared runners do not fail a run. The Docker daemon pulls through Google's
+  cache, mirror.gcr.io. An official image that it cannot get comes from Amazon
+  ECR Public.
 
 inputs:
   images:
-    description: Official Docker Hub images to load from Amazon ECR Public.
+    description: Official Docker Hub images to load before the run.
     default: postgres:17-alpine postgres:15
 
 runs:
@@ -24,13 +25,15 @@ runs:
           sudo tee "$conf" >/dev/null
         sudo systemctl restart docker
 
-        # A tagged local image needs no pull. A failed copy leaves the pull
-        # to the run, through the mirror.
+        # A loaded image needs no pull in the run. Docker pulls through the
+        # mirror first, then Docker Hub; ECR Public is the last try.
         for img in $IMAGES; do
+          docker pull -q "$img" && continue
+
           src="public.ecr.aws/docker/library/$img"
           if docker pull -q "$src"; then
             docker tag "$src" "$img"
           else
-            echo "::warning::Could not load $img from Amazon ECR Public"
+            echo "::warning::Could not load $img"
           fi
         done

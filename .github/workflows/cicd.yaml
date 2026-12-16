@@ -233,8 +233,8 @@ jobs:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
 
       # Docker Hub limits the pulls of the shared runners, so base images come
-      # from Amazon ECR Public (official images), the Artifact Registry cache or
-      # Google's public cache. Buildah falls back to Docker Hub if all fail.
+      # from Google's public cache, the Artifact Registry cache or Amazon ECR
+      # Public (official images). Buildah falls back to Docker Hub if all fail.
       - name: Docker Hub Cache
         continue-on-error: true
         run: |
@@ -245,13 +245,13 @@ jobs:
           location = "docker.io"
 
           [[registry.mirror]]
-          location = "public.ecr.aws/docker"
+          location = "mirror.gcr.io"
 
           [[registry.mirror]]
           location = "${cache}/${GCP_PROJECT}/dockerhub"
 
           [[registry.mirror]]
-          location = "mirror.gcr.io"
+          location = "public.ecr.aws/docker"
           EOF
           # Without GCP the Artifact Registry cache refuses, and buildah tries
           # the next mirror.
