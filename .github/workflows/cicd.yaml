@@ -219,6 +219,10 @@ jobs:
             echo "gar=${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/ghcr/dmikalova/$tag"
           } >> "$GITHUB_OUTPUT"
 
+      # Atlas runs its dev database from Docker Hub.
+      - name: Docker Hub Mirror
+        uses: dmikalova/project-standards/.github/actions/docker-mirror@main
+
       # Only a cloudrun deploy needs GCP: an image project goes on without it,
       # and then pulls its base images from Docker Hub.
       - name: GCP Authn
@@ -229,8 +233,8 @@ jobs:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
 
       # Docker Hub limits the pulls of the shared runners, so base images come
-      # through the Artifact Registry cache. Buildah falls back to Docker Hub
-      # if the cache fails.
+      # through the Artifact Registry cache, then Google's public cache. Buildah
+      # falls back to Docker Hub if both fail.
       - name: Docker Hub Cache
         continue-on-error: true
         run: |
@@ -244,6 +248,9 @@ jobs:
 
           [[registry.mirror]]
           location = "${cache}/${GCP_PROJECT}/dockerhub"
+
+          [[registry.mirror]]
+          location = "mirror.gcr.io"
           EOF
 
       # A Dockerfile controls its own image. Deno apps without one get the

@@ -36,6 +36,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Docker Hub Mirror
+      uses: dmikalova/project-standards/.github/actions/docker-mirror@main
+
     - name: Go Setup (project)
       if: inputs.go == 'true'
       uses: actions/setup-go@v7

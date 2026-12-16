@@ -1,0 +1,19 @@
+name: Docker Hub mirror
+description: >-
+  Pull Docker Hub images through Google's public cache, mirror.gcr.io, so that
+  the Docker Hub limits on the shared runners do not fail a run. The Docker
+  daemon falls back to Docker Hub if the cache fails.
+
+runs:
+  using: composite
+  steps:
+    - name: Docker Hub Mirror
+      shell: bash
+      run: |
+        conf=/etc/docker/daemon.json
+        current=$(sudo cat "$conf" 2>/dev/null || echo '{}')
+        echo "$current" |
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' |
+          sudo tee "$conf" >/dev/null
+        sudo systemctl restart docker
+        docker info --format '{{.RegistryConfig.Mirrors}}'
