@@ -36,6 +36,9 @@ linters:
           rules: "${base-path}/.ruleguard.go"
 
   exclusions:
+    # tmp/ holds throwaway scratch programs, which every repo gitignores.
+    paths:
+      - (^|/)tmp/
     rules:
       # Table-driven tests accrue cognitive complexity from their case lists,
       # not tangled logic.
