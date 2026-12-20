@@ -17,6 +17,13 @@
 // IPs with the most refusals. The counts of a minute without a later request
 // are logged with the next request.
 //
+// A client that keeps sending requests after the 429 gets a ban: BanAfter
+// refusals within BanWindow block all its requests for the first length of
+// BanFor. Each repeat offense takes the next, longer length. The limiter
+// remembers the offenses for BanMemory after the end of the last ban. A ban
+// is one "rate limit ban" warning. A banned request is counted in the
+// summary too.
+//
 // The environment variable RATE_LIMIT_DISABLED=true turns the limit off
 // without a deploy of new code.
 package ratelimit
@@ -51,16 +58,33 @@ type Config struct {
 	PerHour int
 	// Exempt holds the path prefixes that the limit skips.
 	Exempt []string
+	// BanAfter is the number of refusals within BanWindow that start a
+	// ban. Zero turns the bans off.
+	BanAfter int
+	// BanWindow is the time in which BanAfter refusals start a ban.
+	BanWindow time.Duration
+	// BanFor holds the length of each ban in order. A repeat offense takes
+	// the next length, and the last length repeats.
+	BanFor []time.Duration
+	// BanMemory is the time after the end of a ban in which a new ban is a
+	// repeat offense.
+	BanMemory time.Duration
 }
 
 // Default allows 20 requests a second with bursts of 100, and 2,000 requests
 // an hour. A person who reads the site does not get near these limits. A
 // crawler that sends 8 requests a second gets the 429 after about 4 minutes.
+// A client with 100 refusals in 15 minutes gets a ban of 1 hour, then 6
+// hours, 1 day and 1 week for each repeat within a week.
 var Default = Config{
 	PerSecond: 20,
 	Burst:     100,
 	PerHour:   2000,
 	Exempt:    []string{"/static/", "/health", "/robots.txt"},
+	BanAfter:  100,
+	BanWindow: 15 * time.Minute,
+	BanFor:    []time.Duration{time.Hour, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour},
+	BanMemory: 7 * 24 * time.Hour,
 }
 
 // idle is the time after which a client's buckets are full again, so the
@@ -79,6 +103,12 @@ const reportTop = 5
 type client struct {
 	short, hourly *rate.Limiter
 	seen          time.Time
+	// strikes counts the refusals since strikeStart.
+	strikes     int
+	strikeStart time.Time
+	// offenses counts the bans. The client is banned before bannedUntil.
+	offenses    int
+	bannedUntil time.Time
 }
 
 type limiter struct {
@@ -125,7 +155,11 @@ func (l *limiter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	wait, report := l.take(ClientIP(r), r.UserAgent())
+	wait, report, ban := l.take(ClientIP(r), r.UserAgent())
+	if ban != nil {
+		l.log.Warn("rate limit ban", ban...)
+	}
+
 	if report != nil {
 		l.log.Warn("rate limit", report...)
 	}
@@ -150,8 +184,8 @@ type refusals struct {
 // take takes one token from both buckets of ip. If a bucket is empty, it
 // takes none, counts the refusal, and returns the time until both have a
 // token. report holds the log attributes of a refusal summary that is due,
-// or nil.
-func (l *limiter) take(ip, agent string) (wait time.Duration, report []any) {
+// or nil. ban holds the log attributes of a new ban, or nil.
+func (l *limiter) take(ip, agent string) (wait time.Duration, report, ban []any) {
 	now := l.now()
 
 	l.mu.Lock()
@@ -175,17 +209,38 @@ func (l *limiter) take(ip, agent string) (wait time.Duration, report []any) {
 
 	c.seen = now
 
+	if now.Before(c.bannedUntil) {
+		l.refuse(ip, agent)
+
+		return c.bannedUntil.Sub(now), nil, nil
+	}
+
 	short := c.short.ReserveN(now, 1)
 	hourly := c.hourly.ReserveN(now, 1)
 
 	wait = max(short.DelayFrom(now), hourly.DelayFrom(now))
 	if wait == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 
 	short.CancelAt(now)
 	hourly.CancelAt(now)
+	l.refuse(ip, agent)
 
+	if d := l.strike(c, now); d > 0 {
+		return d, nil, []any{
+			"ip", ip,
+			"user_agent", agent,
+			"offense", c.offenses,
+			"for", d.String(),
+		}
+	}
+
+	return wait, nil, nil
+}
+
+// refuse counts a refusal of ip for the summary.
+func (l *limiter) refuse(ip, agent string) {
 	f, ok := l.refused[ip]
 	if !ok {
 		f = &refusals{IP: ip, UserAgent: agent}
@@ -193,8 +248,34 @@ func (l *limiter) take(ip, agent string) (wait time.Duration, report []any) {
 	}
 
 	f.Refused++
+}
 
-	return wait, nil
+// strike counts a refusal of c. It starts a ban and returns its length
+// when c has BanAfter refusals within BanWindow, or returns zero.
+func (l *limiter) strike(c *client, now time.Time) time.Duration {
+	if l.cfg.BanAfter <= 0 || len(l.cfg.BanFor) == 0 {
+		return 0
+	}
+
+	if now.Sub(c.strikeStart) > l.cfg.BanWindow {
+		c.strikeStart, c.strikes = now, 0
+	}
+
+	c.strikes++
+	if c.strikes < l.cfg.BanAfter {
+		return 0
+	}
+
+	if now.Sub(c.bannedUntil) > l.cfg.BanMemory {
+		c.offenses = 0
+	}
+
+	d := l.cfg.BanFor[min(c.offenses, len(l.cfg.BanFor)-1)]
+	c.offenses++
+	c.bannedUntil = now.Add(d)
+	c.strikes = 0
+
+	return d
 }
 
 // report returns the log attributes of the refusals since the last summary,
@@ -237,6 +318,12 @@ func (l *limiter) sweep(now time.Time) {
 	l.swept = now
 
 	for ip, c := range l.clients {
+		// Keep an offender until its offenses are forgotten, so a repeat
+		// gets the longer ban.
+		if c.offenses > 0 && now.Sub(c.bannedUntil) <= l.cfg.BanMemory {
+			continue
+		}
+
 		if now.Sub(c.seen) >= idle {
 			delete(l.clients, ip)
 		}

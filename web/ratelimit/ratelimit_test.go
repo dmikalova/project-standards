@@ -236,3 +236,100 @@ func TestRefusalSummary(t *testing.T) {
 		t.Errorf("logged with no refusals: %+v", got)
 	}
 }
+
+// banTest is a config with a ban after 3 refusals, then a longer one.
+var banTest = Config{
+	PerSecond: 1, Burst: 1, PerHour: 1000,
+	BanAfter: 3, BanWindow: time.Minute,
+	BanFor:    []time.Duration{time.Hour, 6 * time.Hour},
+	BanMemory: 24 * time.Hour,
+}
+
+// refuseUntilBan sends one allowed request and then the refusals that start
+// a ban, and returns the Retry-After of the last answer.
+func refuseUntilBan(t *testing.T, l *limiter, ip string) string {
+	t.Helper()
+
+	if w := send(l, "/", ip); w.Code != http.StatusOK {
+		t.Fatalf("first request: %d", w.Code)
+	}
+
+	var w *httptest.ResponseRecorder
+	for range banTest.BanAfter {
+		w = send(l, "/", ip)
+	}
+
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("refusal: %d", w.Code)
+	}
+
+	return w.Header().Get("Retry-After")
+}
+
+// TestBanEscalates checks that a client that keeps sending after the 429
+// gets a ban, that a repeat gets the next length, and that the offenses are
+// forgotten after BanMemory.
+func TestBanEscalates(t *testing.T) {
+	l, c := newTest(banTest)
+
+	var buf bytes.Buffer
+
+	l.log = slog.New(slog.NewJSONHandler(&buf, nil))
+
+	if got := refuseUntilBan(t, l, "1.1.1.1"); got != "3600" {
+		t.Fatalf("first ban: Retry-After %q", got)
+	}
+
+	if !bytes.Contains(buf.Bytes(), []byte(`"msg":"rate limit ban"`)) ||
+		!bytes.Contains(buf.Bytes(), []byte(`"offense":1`)) {
+		t.Errorf("no ban log line: %s", buf.String())
+	}
+
+	// The ban holds, though the buckets are full again.
+	c.t = c.t.Add(30 * time.Minute)
+
+	if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusTooManyRequests ||
+		w.Header().Get("Retry-After") != "1800" {
+		t.Errorf("during the ban: %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+	}
+
+	// Another client is not banned.
+	if w := send(l, "/", "2.2.2.2"); w.Code != http.StatusOK {
+		t.Errorf("other client: %d", w.Code)
+	}
+
+	c.t = c.t.Add(31 * time.Minute)
+
+	if got := refuseUntilBan(t, l, "1.1.1.1"); got != "21600" {
+		t.Errorf("repeat ban: Retry-After %q", got)
+	}
+
+	// The idle sweep keeps the offender while it remembers the offense.
+	c.t = c.t.Add(6*time.Hour + 2*time.Hour)
+	send(l, "/", "3.3.3.3")
+
+	if _, ok := l.clients["1.1.1.1"]; !ok {
+		t.Fatal("the sweep forgot the offender")
+	}
+
+	c.t = c.t.Add(24 * time.Hour)
+
+	if got := refuseUntilBan(t, l, "1.1.1.1"); got != "3600" {
+		t.Errorf("after the memory: Retry-After %q", got)
+	}
+}
+
+// TestNoBanWithoutConfig checks that a config without BanAfter never bans.
+func TestNoBanWithoutConfig(t *testing.T) {
+	l, c := newTest(Config{PerSecond: 1, Burst: 1, PerHour: 1000})
+
+	for range 50 {
+		send(l, "/", "1.1.1.1")
+	}
+
+	c.t = c.t.Add(time.Second)
+
+	if w := send(l, "/", "1.1.1.1"); w.Code != http.StatusOK {
+		t.Errorf("after the refill: %d", w.Code)
+	}
+}

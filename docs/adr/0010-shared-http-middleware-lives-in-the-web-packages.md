@@ -43,6 +43,12 @@ this module. The first is `web/ratelimit`.**
   number of refused requests and IPs, and the 5 IPs with the most refusals.
   A line per refusal made dozens of lines a second from one scanner, and a
   crawler at 30,000 requests an hour would add a paid log volume.
+- A client that keeps sending after the 429 gets a ban (added 2026-12-20).
+  100 refusals in 15 minutes block all its requests for 1 hour. A repeat
+  within a week gets 6 hours, then 1 day, then 1 week. A scraper at one
+  search every 3 seconds got 2,000 requests an hour through the hourly
+  bucket. The ban stops it with no manual block list. Each ban is one
+  `rate limit ban` warning. A deploy clears the bans.
 - `RATE_LIMIT_DISABLED=true` turns the limit off without new code.
 - A package under `web/` imports only the standard library and
   `golang.org/x` modules, so a service does not get a large dependency graph.
