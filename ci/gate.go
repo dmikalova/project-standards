@@ -118,6 +118,7 @@ func Check(ctx context.Context) error {
 		Spell,
 		Secrets,
 		Trackers,
+		Robots,
 		Commits,
 		Drift,
 		Hooks,

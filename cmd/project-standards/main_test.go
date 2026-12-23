@@ -38,6 +38,7 @@ func (f *fakeChecker) Markdown() error                 { return f.do("markdown")
 func (f *fakeChecker) MarkdownFix() error              { return f.do("markdown-fix") }
 func (f *fakeChecker) Secrets() error                  { return f.do("secrets") }
 func (f *fakeChecker) Trackers() error                 { return f.do("trackers") }
+func (f *fakeChecker) Robots() error                   { return f.do("robots") }
 func (f *fakeChecker) Commits() error                  { return f.do("commits") }
 func (f *fakeChecker) CommitMessage(path string) error { return f.do("commit-msg:" + path) }
 func (f *fakeChecker) Drift() error                    { return f.do("drift") }
@@ -72,6 +73,7 @@ func TestRun(t *testing.T) {
 				"spell",
 				"secrets",
 				"trackers",
+				"robots",
 				"commits",
 				"drift",
 				"hooks",
@@ -89,6 +91,7 @@ func TestRun(t *testing.T) {
 				"spell",
 				"secrets",
 				"trackers",
+				"robots",
 				"commits",
 				"drift",
 				"hooks",

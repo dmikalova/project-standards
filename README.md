@@ -9,7 +9,7 @@ and the vocabulary in [`CONTEXT.md`](CONTEXT.md).
 - **Shared checks:** formatting, build, vet, lint and known vulnerabilities
   (Go), formatting of the other files except Markdown (oxfmt, ADR 0013),
   Markdown, spelling, secrets, third-party trackers (the cookie and privacy
-  standard) and commit messages. Every tool is pinned in
+  standard), crawler policies and commit messages. Every tool is pinned in
   [`ci/tools.go`](ci/tools.go). oxfmt is not a Go program: the first run
   downloads its pinned release, verifies the SHA-256 and caches it in the
   user cache directory. A Node or Deno project formats with its own tool,
@@ -46,6 +46,14 @@ Reviews check changes against them.
 The `trackers` check enforces part of the cookie and privacy standard. It
 fails if a page source names a known tracker host. A project that serves no
 web page sets `"tools": {"trackers": {"skip": true}}` in `mklv.config.json`.
+
+The `robots` check fails if a crawler policy lets crawlers fetch the URLs with
+a query. A search or a filter page answers each query, so a crawler that
+follows them makes thousands of requests. A Go site serves the shared policy
+of mklv-ui `robots` and adds its own lines with `robots.Extra`. The check
+fails on Go code that writes a policy of its own. A `robots.txt` file must
+block the queries in its `User-agent: *` group with `Disallow: /*?`, or
+`Disallow: /` for an app.
 
 ## Using it
 

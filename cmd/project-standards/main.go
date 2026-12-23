@@ -1,7 +1,7 @@
 // Command project-standards runs the shared, language-independent checks in
 // projects that do not use Go as their task runner (ADR 0002): formatting,
-// Markdown, spelling, secrets, third-party trackers, commit messages and
-// drift of the generated configs. Go projects get the same checks from the
+// Markdown, spelling, secrets, third-party trackers, crawler policies, commit
+// messages and drift of the generated configs. Go projects get the same checks from the
 // ci package's mage targets. It also runs conformance (ADR 0007) in any
 // project.
 //
@@ -24,6 +24,7 @@
 //	spell     check spelling
 //	secrets   scan history, staged and unstaged changes for secrets
 //	trackers  check that page sources name no third-party tracker host
+//	robots    check that each crawler policy blocks the URLs with a query
 //	commits   lint commit messages not yet on the default branch
 //	drift     check the generated configs are up to date
 //	hooks     check the lefthook git hooks are installed and can run
@@ -158,6 +159,7 @@ type checker interface {
 	Spell(write bool) error
 	Secrets() error
 	Trackers() error
+	Robots() error
 	Commits() error
 	CommitMessage(path string) error
 	Drift() error
@@ -179,6 +181,7 @@ var checkCommands = []command{
 	{"spell", func(c checker) error { return c.Spell(false) }},
 	{"secrets", checker.Secrets},
 	{"trackers", checker.Trackers},
+	{"robots", checker.Robots},
 	{"commits", checker.Commits},
 	{"drift", checker.Drift},
 	{"hooks", checker.Hooks},
@@ -204,6 +207,7 @@ Commands:
   spell     check spelling with misspell
   secrets   scan history, staged and unstaged changes with gitleaks
   trackers  check that page sources name no third-party tracker host
+  robots    check that each crawler policy blocks the URLs with a query
   commits   lint commit messages not yet on the default branch
   drift     check the generated configs are up to date
   hooks     check the lefthook git hooks are installed and can run
