@@ -376,9 +376,10 @@ jobs:
 
       # Tofu owns the services and instances of an app (infrastructure ADR
       # 0011 and 0014). Each one has the label app=<name>. The deploy sets the
-      # image of each instance, then of each service, and of the main
-      # service last, so the main service does not call an extra service
-      # that runs an older image.
+      # image of each extra service, then of the main service, so the main
+      # service does not call an extra service that runs an older image.
+      # The instances come last, so a failed instance deploy leaves the
+      # services on the new image.
       - name: Cloud Run Deploy
         if: env.CLOUDRUN == 'true'
         env:
@@ -398,9 +399,20 @@ jobs:
           extra=$(echo "$services" | grep -vx "$NAME" || true)
           main=$(echo "$services" | grep -x "$NAME" || true)
 
+          for service in $extra $main; do
+            echo "Deploy $GAR to $service"
+            gcloud run services update "$service" \
+              --image "$GAR" \
+              --region "$GCP_REGION" \
+              --project "$GCP_PROJECT" \
+              --quiet
+          done
+
           # A Cloud Run instance (infrastructure ADR 0014) is an always-on
-          # extra workload of the app. Only gcloud beta can deploy it: a v2
-          # REST PATCH of an instance answers 500.
+          # extra workload of the app. Only gcloud beta can deploy it. Cloud
+          # Run can answer 500 to each container change of an instance. Then
+          # deploy it with a replace in the infrastructure repository
+          # (replace_key and image of the cloud-run-instance module).
           instances=$(gcloud beta run instances list \
             --filter="metadata.labels.app=$NAME" \
             --format='value(metadata.name)' \
@@ -410,15 +422,6 @@ jobs:
           for instance in $instances; do
             echo "Deploy $GAR to $instance"
             gcloud beta run instances deploy "$instance" \
-              --image "$GAR" \
-              --region "$GCP_REGION" \
-              --project "$GCP_PROJECT" \
-              --quiet
-          done
-
-          for service in $extra $main; do
-            echo "Deploy $GAR to $service"
-            gcloud run services update "$service" \
               --image "$GAR" \
               --region "$GCP_REGION" \
               --project "$GCP_PROJECT" \
