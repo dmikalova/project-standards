@@ -115,7 +115,7 @@ runs:
     # manager from the lockfile.
     - name: Vite+ Setup
       if: inputs.node == 'true'
-      uses: voidzero-dev/setup-vp@v1.23.1
+      uses: voidzero-dev/setup-vp@v1.23.3
       with:
         cache: true
 
