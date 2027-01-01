@@ -5,6 +5,7 @@ go 1.27
 toolchain go1.27.5
 
 require (
+	filippo.io/age v1.3.2
 	github.com/BurntSushi/toml v1.6.0
 	github.com/andybalholm/brotli v1.2.4
 	github.com/magefile/mage v1.17.2
@@ -16,4 +17,10 @@ require (
 	golang.org/x/mod v0.41.0
 	golang.org/x/text v0.42.0
 	golang.org/x/time v0.16.0
+)
+
+require (
+	filippo.io/hpke v0.4.0 // indirect
+	golang.org/x/crypto v0.55.0 // indirect
+	golang.org/x/sys v0.47.0 // indirect
 )

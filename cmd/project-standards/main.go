@@ -33,6 +33,7 @@
 //	changelog print release notes for the commits in from..to
 //	commit-msg lint a commit message file, for the commit-msg hook
 //	db-guard  check a planned schema migration for destructive changes
+//	tofu-validate validate every Terramate stack without the secrets
 //	version   print the version
 //
 // It runs in the project root. The tools run with `go run pkg@version`, pinned
@@ -57,6 +58,10 @@
 // not add again with the same name. The cicd workflow runs it before it
 // applies a schema.
 //
+// tofu-validate runs `tofu validate` in every Terramate stack of a copy of the
+// project, with a stand-in for each SOPS file, so it needs no access to the
+// secrets. It needs git, terramate, tofu and sops on PATH.
+//
 // changelog prints Markdown release notes for the commits in from..to (from
 // every commit when from is empty), grouped by Conventional Commit type. The
 // cicd workflow uses it for GitHub releases and the Discord post.
@@ -79,6 +84,7 @@ import (
 	"github.com/dmikalova/project-standards/internal/checks"
 	"github.com/dmikalova/project-standards/internal/conform"
 	"github.com/dmikalova/project-standards/internal/dbguard"
+	"github.com/dmikalova/project-standards/internal/tofuvalidate"
 )
 
 // version is the release version, set by goreleaser with -ldflags.
@@ -222,6 +228,8 @@ Commands:
   db-guard  check the planned schema migration in <file> for destructive
             changes: a drop of a table, a schema or a column, or of a
             constraint or an index that the plan does not add again
+  tofu-validate run tofu validate in every Terramate stack, with dummy values
+            in place of the SOPS secrets
   version   print the version
 `
 
@@ -268,6 +276,8 @@ func run(
 			return 2
 		}
 		err = dbguard.CheckFile(fs.Arg(1))
+	case "tofu-validate":
+		err = tofuvalidate.Run(".", stdout, tofuvalidate.Exec)
 	case "check":
 		err = check(stdout, c)
 	case "fix":

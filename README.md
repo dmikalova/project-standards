@@ -193,6 +193,24 @@ GOBIN=~/.local/bin go install github.com/dmikalova/project-standards/cmd/project
 
 Validate locally with `project-standards fix && project-standards check`.
 
+### OpenTofu projects
+
+The pre-commit hook runs `project-standards tofu-validate`. It runs
+`tofu validate` in every Terramate stack and needs no access to the secrets.
+
+1. It copies the project to a mirror in the git directory.
+2. It replaces each `*.sops.json` file with a stand-in. The stand-in has the
+   same keys and dummy values, and its age key exists only for that run.
+3. It runs `tofu init -backend=false` in a stack only if validation fails
+   without it. The first run downloads the providers, so it is slow.
+
+The check finds a wrong reference, type or secret name. It does not find a
+secret value with a wrong format. The deploy job validates with the real
+values.
+
+If a key ends in `_base64`, its dummy value is base64. If a key ends in
+`_token`, its dummy value has 40 characters.
+
 ### Every project
 
 - `lefthook.jsonc` includes the base config:
