@@ -167,9 +167,11 @@
         ],
       },
 
+      // Validates a copy of the project with dummy secrets, so a machine with
+      // no access to the SOPS key can commit too.
       "tofu-validate": {
         "glob": ["**/*.tf", "**/*.tofu"],
-        "run": "terramate run -- tofu validate",
+        "run": "if project-standards help 2>/dev/null | grep -q tofu-validate; then project-standards tofu-validate; else go run github.com/dmikalova/project-standards/cmd/project-standards@latest tofu-validate; fi",
         "skip": [
           {
             "run": "! git ls-files '*.tf' '*.tofu' '*tm.hcl' | grep -q .",
